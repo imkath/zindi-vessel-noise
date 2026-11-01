@@ -2,6 +2,8 @@
 import sys
 from pathlib import Path
 
+import os
+
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
@@ -13,6 +15,7 @@ from zvn.variants import VARIANTS, make_set_variant  # noqa: E402
 
 SEED = 20261101
 N_TRAIN, N_EVAL = 60_000, 2_000
+MASK = os.environ.get("MASK", "0") == "1"
 RECIPES = {
     "A_narrow": ["base", "prior_p20", "prior_p60", "ambient_pad"],
     "B_wide": ["wide_tilt", "wide_tilt_p20", "wide_tilt_amb", "wide_tilt_full"],
@@ -39,7 +42,7 @@ for name, vs in RECIPES.items():
     for s in tr_sites:
         for v in vs:
             X, Y = make_set_variant(rng, site_bgs[s], ref_tr, per, VARIANTS[v], amb_tr); Xs.append(X); Ys.append(Y)
-    F, _ = window_features(np.concatenate(Xs))
+    F, _ = window_features(np.concatenate(Xs), mask_gap=MASK)
     models[name] = lgb.train(PARAMS, lgb.Dataset(F, np.concatenate(Ys)), 600)
     print("trained", name, flush=True)
 
@@ -49,13 +52,13 @@ for split, held in HELD_OUT.items():
         Xe, Ye = [], []
         for s in held:
             X, Y = make_set_variant(rng, site_bgs[s], ref_val, N_EVAL // len(held), VARIANTS[v], amb_val); Xe.append(X); Ye.append(Y)
-        Fe = window_features(np.concatenate(Xe))[0]; Ye = np.concatenate(Ye)
+        Fe = window_features(np.concatenate(Xe), mask_gap=MASK)[0]; Ye = np.concatenate(Ye)
         P = {k: np.clip(m.predict(Fe), 0, 1) for k, m in models.items()}
         P["AB_mean"] = (P["A_narrow"] + P["B_wide"]) / 2
         for k, p in P.items():
             rows.append(dict(split=split, variant=v, model=k, rmse=np.sqrt(np.mean((p - Ye) ** 2)), fp=p[Ye == 0].mean()))
     pure = np.concatenate([site_bgs[s][rng.choice(len(site_bgs[s]), 1000)] for s in held])
-    Fp = window_features(pure)[0]
+    Fp = window_features(pure, mask_gap=MASK)[0]
     Pp = {k: np.clip(m.predict(Fp), 0, 1) for k, m in models.items()}; Pp["AB_mean"] = (Pp["A_narrow"] + Pp["B_wide"]) / 2
     for k, p in Pp.items():
         rows.append(dict(split=split, variant="F2_pure", model=k, rmse=np.sqrt(np.mean(p ** 2)), fp=p.mean()))

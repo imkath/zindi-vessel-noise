@@ -10,8 +10,17 @@ def _nan_after_gap(obs):
     return obs & ~prev  # observed minute whose previous position is missing
 
 
-def window_features(X):
+def mask_post_gap(X):
+    """Fixed per-window transform: treat the first minute after a missing minute as missing (startup transient)."""
+    obs = np.isfinite(X).all(axis=2)
+    X = X.copy(); X[_nan_after_gap(obs)] = np.nan
+    return X
+
+
+def window_features(X, mask_gap=False):
     """X: (n, 15, 25) dB. Returns (n, F) float32 matrix and feature names."""
+    if mask_gap:
+        X = mask_post_gap(X)
     n = X.shape[0]
     obs_min = np.isfinite(X).all(axis=2)
     L = 10 ** (X / 10)
