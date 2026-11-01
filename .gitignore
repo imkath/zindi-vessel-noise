@@ -1,0 +1,15 @@
+# Challenge data and external audio are not redistributable / too large
+data/
+*.wav
+*.zip
+*.zip.part*
+*.parquet
+*.npz
+outputs/
+submissions/
+
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
