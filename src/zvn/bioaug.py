@@ -61,3 +61,14 @@ def startup_spike(rng, bg_db):
 
 def augment_artifacts(rng, bg_db, p_spike=0.25):
     return startup_spike(rng, bg_db) if rng.random() < p_spike else bg_db
+
+
+def station_response(rng, bg_db, max_tilt=12.0, max_ripple=6.0):
+    """Unknown-station augmentation: a random smooth frequency response applied to the background only
+    (in the test the added passage keeps the ONC hydrophone response; the background comes from a
+    station whose response and soundscape we may never have seen)."""
+    x = (LOGF - LOGF.mean()) / (LOGF.max() - LOGF.min())          # -0.5..0.5 across the 25 bands
+    tilt = rng.uniform(-max_tilt, max_tilt) * (LOGF - 3.0)          # dB per decade around 1 kHz
+    ripple = sum(rng.uniform(-max_ripple, max_ripple) / 2 * np.cos(2 * np.pi * rng.uniform(0.5, 2.0) * x + rng.uniform(0, 2 * np.pi))
+                 for _ in range(2))
+    return bg_db + (tilt + ripple)[None, :]

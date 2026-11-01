@@ -96,3 +96,13 @@ def test_startup_spike_raises_one_or_two_minutes_only():
     out = startup_spike(rng, bg)
     raised = (out - bg).max(axis=1) > 10
     assert 1 <= raised.sum() <= 2 and np.all(out >= bg - 1e-9)
+
+
+def test_station_response_is_smooth_and_keeps_missing():
+    from zvn.bioaug import station_response
+    rng = np.random.default_rng(9)
+    bg = np.full((15, 25), 80.0); bg[4] = np.nan
+    out = station_response(rng, bg)
+    d = out[0] - bg[0]
+    assert np.isnan(out[4]).all() and np.allclose(out[0], out[1])        # same response every minute
+    assert np.abs(np.diff(d)).max() < 6.0                                  # smooth across bands
