@@ -56,3 +56,25 @@ def test_low_cut_attenuates_only_below_cutoff():
     assert np.all(g[CENTRES >= 100.0] == 1.0)
     i = int(np.argmin(np.abs(CENTRES - 50.1)))  # one octave below 100 Hz -> about -12 dB
     assert abs(10 * np.log10(g[i]) + 12.0 * np.log2(100.0 / CENTRES[i])) < 1e-9
+
+
+def test_features_survive_nearly_empty_windows():
+    import warnings
+    from zvn.features import window_features
+    X = np.full((3, 15, 25), np.nan)
+    X[0, 4] = 80.0                     # one observed minute
+    X[1, ::2] = 75.0                   # alternate minutes
+    X[2] = 70.0                        # complete
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        F, names = window_features(X)
+    assert F.shape == (3, len(names)) and np.isfinite(F[2]).all()
+
+
+def test_mix_with_partial_overlap_of_reference_and_missing_minutes():
+    rng = np.random.default_rng(5)
+    bg = rng.normal(80, 3, (15, 25)); bg[[4, 5, 6]] = np.nan
+    ref = np.zeros((15, 25)); ref[3:9] = 1e9          # half of the passage falls on missing minutes
+    M, yt = mix(bg, ref, 0.25)
+    B, Ml = 10 ** (bg / 10), 10 ** (M / 10); obs = np.isfinite(B)
+    assert abs(((Ml - B)[obs].sum() / Ml[obs].sum()) - 0.25) < 1e-9 and np.isnan(M[[4, 5, 6]]).all()

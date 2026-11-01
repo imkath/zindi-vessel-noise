@@ -18,10 +18,12 @@ from zvn.variants import VARIANTS, make_set_variant  # noqa: E402
 SEED = 20261101
 N_TRAIN, N_EVAL = 60_000, 2_000
 TRAIN_VARIANTS = ["base", "prior_p20", "prior_p60", "ambient_pad"]
-UNSEEN_VARIANTS = ["prior_logu", "full_window", "centered", "snr_scaling", "no_aug"]
+import os
+UNSEEN_VARIANTS = os.environ.get("UNSEEN", "prior_logu,full_window,centered,snr_scaling,no_aug").split(",")
+TRAIN_VARIANTS = os.environ.get("TRAINV", ",".join(TRAIN_VARIANTS)).split(",")
 HELD_OUT = {"hard": ["7 St_Francis", "3 Cape_Recife", "6 Riy_Banks"], "easy": ["13 Saldhana Bay", "2 Durban"]}
 PARAMS = dict(objective="regression", learning_rate=0.05, num_leaves=63, min_data_in_leaf=100,
-              feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=1.0, verbose=-1, seed=SEED)
+              feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=1.0, verbose=-1, seed=SEED, deterministic=True, force_row_wise=True)
 rng = np.random.default_rng(SEED)
 
 site_bgs = {}

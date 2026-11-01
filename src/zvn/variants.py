@@ -61,14 +61,14 @@ def build_reference(rng, ref, cfg, ambient_refs):
     """15 x 25 linear reference following the variant's placement and padding rules."""
     if cfg["placement"] == "full":           # passage stretched over the whole window
         r = stretch_time(ref, N_MIN / ref.shape[0])[:N_MIN]
-        out = place_reference(rng, r, stretch=None, p_cut=cfg.get("p_cut", 0.5))
+        out = place_reference(rng, r, stretch=None, p_cut=cfg.get("p_cut", 0.5), tilt_range=cfg.get("tilt_range"))
     elif cfg["placement"] == "center":
-        out = place_reference(rng, ref, stretch=cfg.get("stretch", (0.6, 1.6)), p_cut=cfg.get("p_cut", 0.5))
+        out = place_reference(rng, ref, stretch=cfg.get("stretch", (0.6, 1.6)), p_cut=cfg.get("p_cut", 0.5), tilt_range=cfg.get("tilt_range"))
         k = int((out.sum(1) > 0).sum())
         if 0 < k < N_MIN:
             rows = out[out.sum(1) > 0]; out = np.zeros_like(out); s = (N_MIN - k) // 2; out[s : s + k] = rows
     else:                                     # random offset (default)
-        out = place_reference(rng, ref, stretch=cfg.get("stretch", (0.6, 1.6)), p_cut=cfg.get("p_cut", 0.5))
+        out = place_reference(rng, ref, stretch=cfg.get("stretch", (0.6, 1.6)), p_cut=cfg.get("p_cut", 0.5), tilt_range=cfg.get("tilt_range"))
     if cfg.get("ambient_pad") and ambient_refs:
         on = out.sum(1) > 0
         if on.any() and (~on).any():
@@ -105,5 +105,12 @@ VARIANTS = {
     "full_window": dict(scaling="share", prior="p47_unif", placement="full", ambient_pad=False),
     "centered":    dict(scaling="share", prior="p47_unif", placement="center", ambient_pad=False),
     "snr_scaling": dict(scaling="snr", p0=0.4, snr_db=(-20.0, 5.0), placement="random", ambient_pad=False),
+    "tilt_strong": dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-12.0, 12.0)),
+    "hf_down":     dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-15.0, -8.0)),
+    "wide_tilt":   dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-15.0, 12.0)),
+    "wide_tilt_p20": dict(scaling="share", prior="p20_unif", placement="random", ambient_pad=False, tilt_range=(-15.0, 12.0)),
+    "wide_tilt_amb": dict(scaling="share", prior="p60_unif", placement="random", ambient_pad=True, tilt_range=(-15.0, 12.0)),
+    "wide_tilt_full": dict(scaling="share", prior="p47_unif", placement="full", ambient_pad=False, tilt_range=(-15.0, 12.0)),
+    "hf_extreme":  dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-20.0, -12.0)),
     "no_aug":      dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, stretch=None, p_cut=0.0),
 }

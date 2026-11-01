@@ -17,7 +17,7 @@ def stretch_time(ref, factor):
     if n == k:
         return ref
     src = np.linspace(0, k - 1, n)
-    logp = np.log(ref)
+    logp = np.log(np.maximum(ref, 1e-30))  # guard against exact zeros
     out = np.empty((n, ref.shape[1]))
     for b in range(ref.shape[1]):
         out[:, b] = np.interp(src, np.arange(k), logp[:, b])
@@ -30,7 +30,7 @@ def low_cut(fc_hz, slope_db_oct=12.0):
     return 10 ** (-slope_db_oct * octs / 10)
 
 
-def place_reference(rng, ref, max_tilt_db=6.0, stretch=(0.6, 1.6), p_cut=0.5, cut_hz=(30.0, 150.0)):
+def place_reference(rng, ref, max_tilt_db=6.0, stretch=(0.6, 1.6), p_cut=0.5, cut_hz=(30.0, 150.0), tilt_range=None):
     """Put a passage (k x 25 linear power) at a random offset inside 15 minute slots.
 
     Varies the time trajectory (stretch, offset, crop) and the relative channel
@@ -44,7 +44,8 @@ def place_reference(rng, ref, max_tilt_db=6.0, stretch=(0.6, 1.6), p_cut=0.5, cu
         ref, k = ref[s : s + N_MIN], N_MIN
     out = np.zeros((N_MIN, ref.shape[1]))
     off = rng.integers(0, N_MIN - k + 1)
-    tilt = rng.uniform(-max_tilt_db, max_tilt_db)  # dB per decade around 1 kHz
+    lo, hi = tilt_range if tilt_range is not None else (-max_tilt_db, max_tilt_db)
+    tilt = rng.uniform(lo, hi)  # dB per decade around 1 kHz
     gain_f = 10 ** (tilt * np.log10(CENTRES / 1000.0) / 10)
     if rng.random() < p_cut:
         gain_f = gain_f * low_cut(rng.uniform(*cut_hz))

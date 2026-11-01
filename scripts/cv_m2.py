@@ -18,7 +18,7 @@ N_TRAIN, N_VAL = 120_000, 3_000
 GROUPS = [["1 Richards Bay"], ["5 St Croix Island", "4 Bird Island"], ["7 St_Francis", "3 Cape_Recife", "6 Riy_Banks"],
           ["9 Fish Hoek", "10 Sea Point"], ["13 Saldhana Bay", "2 Durban"]]
 PARAMS = dict(objective="regression", learning_rate=0.05, num_leaves=63, min_data_in_leaf=100,
-              feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=1.0, verbose=-1, seed=SEED)
+              feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1, lambda_l2=1.0, verbose=-1, seed=SEED, deterministic=True, force_row_wise=True)
 
 rng = np.random.default_rng(SEED)
 cache = DATA / "cache"; cache.mkdir(exist_ok=True)
@@ -28,7 +28,7 @@ for f in sorted(glob.glob(str(DATA / "sa/acoustics/*.parquet"))):
     if not cf.exists():
         X, meta = background_windows(site_minute_grid(f), stride=5)
         if len(X) > 40_000:
-            X = X[np.random.default_rng(0).choice(len(X), 40_000, replace=False)]
+            X = X[np.random.default_rng(SEED).choice(len(X), 40_000, replace=False)]
         np.save(cf, X.astype(np.float32))
     site_bgs[pd.read_parquet(f, columns=["site"]).site.iloc[0]] = np.load(cf).astype(np.float64)
 

@@ -1,0 +1,78 @@
+"""Train the final M2 on all South African sites and VTUAD hulls, then predict Test.csv.
+
+This is the only script that reads Test.csv, and only for inference (QA E1).
+Outputs submissions/<name>.csv with ID, share_added_vessel, score_added_vessel.
+"""
+import argparse
+import json
+import platform
+import sys
+import time
+from pathlib import Path
+
+import lightgbm as lgb
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from zvn.data import DATA, load_references  # noqa: E402
+from zvn.features import window_features  # noqa: E402
+from zvn.variants import VARIANTS, make_set_variant  # noqa: E402
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--name", required=True)
+ap.add_argument("--n-train", type=int, default=150_000)
+ap.add_argument("--recipes", default="base,prior_p20,prior_p60,ambient_pad;wide_tilt,wide_tilt_p20,wide_tilt_amb,wide_tilt_full",
+                help="semicolon-separated variant lists; one model per recipe, predictions averaged")
+ap.add_argument("--seed", type=int, default=20261101)
+ap.add_argument("--rounds", type=int, default=600)
+args = ap.parse_args()
+
+t0 = time.time()
+rng = np.random.default_rng(args.seed)
+PARAMS = dict(objective="regression", learning_rate=0.05, num_leaves=63, min_data_in_leaf=100, feature_fraction=0.8,
+              bagging_fraction=0.8, bagging_freq=1, lambda_l2=1.0, verbose=-1, seed=args.seed, deterministic=True,
+              force_row_wise=True, num_threads=4)
+recipes = [r.split(",") for r in args.recipes.split(";")]
+
+site_bgs = {}
+for cf in sorted((DATA / "cache").glob("*_win.npy")):
+    site_bgs[cf.name] = np.load(cf).astype(np.float64)
+refs, _ = load_references()
+amb, _ = load_references(DATA / "vtuad/tol_background.parquet")
+
+regs, clfs, n_rows = [], [], 0
+for variants in recipes:
+    per = args.n_train // (len(site_bgs) * len(variants))
+    Xs, Ys = [], []
+    for bg in site_bgs.values():
+        for v in variants:
+            X, Y = make_set_variant(rng, bg, refs, per, VARIANTS[v], amb); Xs.append(X); Ys.append(Y)
+    Ftr, names = window_features(np.concatenate(Xs)); Ytr = np.concatenate(Ys); n_rows += len(Ytr)
+    regs.append(lgb.train(PARAMS, lgb.Dataset(Ftr, Ytr), args.rounds))
+    clfs.append(lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(Ftr, (Ytr > 0).astype(int)), args.rounds))
+t_train = time.time() - t0
+
+# ---- inference only ----
+test = pd.read_csv(DATA / "Test.csv", dtype={"ID": str})
+cols = [c for c in test.columns if c != "ID"]
+Xte = test[cols].to_numpy(np.float64).reshape(-1, 15, 25)
+t1 = time.time()
+Fte = window_features(Xte)[0]
+share = np.clip(np.mean([m.predict(Fte) for m in regs], axis=0), 0, 1)
+score = np.clip(np.mean([m.predict(Fte) for m in clfs], axis=0), 0, 1)
+t_inf = time.time() - t1
+
+sample = pd.read_csv(DATA / "sample_submission.csv", dtype={"ID": str})
+sub = sample[["ID"]].merge(pd.DataFrame({"ID": test["ID"], "share_added_vessel": share, "score_added_vessel": score}), on="ID", how="left")
+assert sub.shape[0] == 1500 and sub.notna().all().all() and sub.ID.is_unique
+assert sub[["share_added_vessel", "score_added_vessel"]].apply(lambda c: c.between(0, 1).all()).all()
+out = Path(__file__).resolve().parents[1] / "submissions"; out.mkdir(exist_ok=True)
+sub.to_csv(out / f"{args.name}.csv", index=False)
+meta = dict(name=args.name, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
+            train_seconds=round(t_train, 1), inference_seconds=round(t_inf, 2), machine=platform.platform(),
+            )
+(out / f"{args.name}.json").write_text(json.dumps(meta, indent=1))
+for i, (r_, c_) in enumerate(zip(regs, clfs)):
+    r_.save_model(str(out / f"{args.name}_reg{i}.txt")); c_.save_model(str(out / f"{args.name}_clf{i}.txt"))
+print(json.dumps(meta, indent=1))
