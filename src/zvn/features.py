@@ -2,6 +2,7 @@
 import numpy as np
 
 from zvn.baseline import physical_share
+from zvn.fastnan import nanmedian_ax1, nanpercentile_ax1
 
 
 def _nan_after_gap(obs):
@@ -17,14 +18,14 @@ def window_features(X):
     E = np.nansum(np.where(np.isfinite(L), L, 0), axis=2)          # broadband per minute
     E = np.where(obs_min, E, np.nan)
     Edb = 10 * np.log10(E)
-    ref = np.nanmedian(Edb, axis=1, keepdims=True)
+    ref = nanmedian_ax1(Edb[..., None])
     rel = X - ref[..., None]                                       # level relative to window median broadband
     f, names = [], []
 
     def add(a, nm):
         f.append(np.asarray(a, np.float64).reshape(n, -1)); names.extend(nm if isinstance(nm, list) else [nm])
 
-    med_b = np.nanmedian(rel, axis=1); p10_b = np.nanpercentile(rel, 10, axis=1); max_b = np.nanmax(rel, axis=1)
+    med_b = nanmedian_ax1(rel); p10_b = nanpercentile_ax1(rel, 10); max_b = np.nanmax(rel, axis=1)
     add(med_b, [f"med_b{i}" for i in range(25)])
     add(max_b - med_b, [f"exc_max_b{i}" for i in range(25)])
     add(med_b - p10_b, [f"exc_med_b{i}" for i in range(25)])
@@ -48,9 +49,9 @@ def window_features(X):
     lo = np.nansum(np.where(np.isfinite(L[:, :, :11]), L[:, :, :11], 0), 2)
     hi = np.nansum(np.where(np.isfinite(L[:, :, 15:]), L[:, :, 15:], 0), 2)
     lo_db = np.where(obs_min, 10 * np.log10(lo + 1e-30), np.nan); hi_db = np.where(obs_min, 10 * np.log10(hi + 1e-30), np.nan)
-    add(np.nanmax(lo_db, 1) - np.nanmedian(lo_db, 1), "exc_low")
-    add(np.nanmax(hi_db, 1) - np.nanmedian(hi_db, 1), "exc_high")
-    add(np.nanmedian(lo_db - hi_db, 1), "tilt_lo_hi")
+    add(np.nanmax(lo_db, 1) - nanmedian_ax1(lo_db[..., None])[:, 0], "exc_low")
+    add(np.nanmax(hi_db, 1) - nanmedian_ax1(hi_db[..., None])[:, 0], "exc_high")
+    add(nanmedian_ax1((lo_db - hi_db)[..., None])[:, 0], "tilt_lo_hi")
     # spectral slope per window (least squares over bands of the median spectrum)
     xb = np.arange(25) - 12
     add((med_b * xb).sum(1) / (xb ** 2).sum(), "slope_med")
