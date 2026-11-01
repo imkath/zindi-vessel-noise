@@ -30,6 +30,22 @@ amb_tr, amb_val = amb[:9], amb[9:]
 tr_sites = [s for s in site_bgs if s not in sum(HELD_OUT.values(), [])]
 
 import os
+ABL = os.environ.get("ABL", "")
+
+
+def ablate(X):
+    X = X.copy()
+    if ABL == "no_low":
+        X[:, :, :7] = np.nan          # bands below 100 Hz
+    elif ABL == "no_high":
+        X[:, :, 18:] = np.nan         # bands from 2 kHz up
+    elif ABL == "shuffle_minutes":
+        r = np.random.default_rng(11)
+        for i in range(len(X)):
+            X[i] = X[i][r.permutation(15)]
+    return X
+
+
 SPIKE = float(os.environ.get("SPIKE", "0")) or None
 BIO = tuple(float(x) for x in os.environ["BIO"].split(",")) if os.environ.get("BIO") else None
 heads = {"direct": [], "hurdle": []}
@@ -38,7 +54,7 @@ for vs in RECIPES:
     for s in tr_sites:
         for v in vs:
             X, Y = make_set_variant(rng, site_bgs[s], ref_tr, per, {**VARIANTS[v], 'bio': BIO, 'spike': SPIKE}, amb_tr); Xs.append(X); Ys.append(Y)
-    F, _ = window_features(np.concatenate(Xs)); Y = np.concatenate(Ys); pos = Y > 0
+    F, _ = window_features(ablate(np.concatenate(Xs))); Y = np.concatenate(Ys); pos = Y > 0
     heads["direct"].append(lgb.train({**BASE, "objective": "regression"}, lgb.Dataset(F, Y), 600))
     clf = lgb.train({**BASE, "objective": "binary"}, lgb.Dataset(F, pos.astype(int)), 600)
     reg = lgb.train({**BASE, "objective": "regression"}, lgb.Dataset(F[pos], Y[pos]), 600)
@@ -61,14 +77,14 @@ for split, held in HELD_OUT.items():
         Xe, Ye = [], []
         for s in held:
             X, Y = make_set_variant(rng, site_bgs[s], ref_val, N_EVAL // len(held), VARIANTS[v], amb_val); Xe.append(X); Ye.append(Y)
-        Fe = window_features(np.concatenate(Xe))[0]; Ye = np.concatenate(Ye)
+        Fe = window_features(ablate(np.concatenate(Xe)))[0]; Ye = np.concatenate(Ye)
         for h in heads:
             p = np.clip(predict(h, Fe), 0, 1)
             rows.append(dict(split=split, variant=v, head=h, rmse=np.sqrt(np.mean((p - Ye) ** 2)), fp=p[Ye == 0].mean()))
     for s in held:
-        Fs = window_features(site_bgs[s][np.random.default_rng(7).choice(len(site_bgs[s]), 1000)])[0]
+        Fs = window_features(ablate(site_bgs[s][np.random.default_rng(7).choice(len(site_bgs[s]), 1000)]))[0]
         print(f"PURE {s}: hurdle {np.clip(predict('hurdle', Fs), 0, 1).mean():.3f} direct {np.clip(predict('direct', Fs), 0, 1).mean():.3f}", flush=True)
-    pure = np.concatenate([site_bgs[s][rng.choice(len(site_bgs[s]), 1000)] for s in held]); Fp = window_features(pure)[0]
+    pure = np.concatenate([site_bgs[s][rng.choice(len(site_bgs[s]), 1000)] for s in held]); Fp = window_features(ablate(pure))[0]
     for h in heads:
         rows.append(dict(split=split, variant="F2_pure", head=h, rmse=np.nan, fp=np.clip(predict(h, Fp), 0, 1).mean()))
 r = pd.DataFrame(rows); ev = r[r.variant != "F2_pure"]
