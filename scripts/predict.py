@@ -6,6 +6,7 @@ Outputs submissions/<name>.csv with ID, share_added_vessel, score_added_vessel.
 import argparse
 import json
 import platform
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -27,6 +28,8 @@ ap.add_argument("--recipes", default="base,prior_p20,prior_p60,ambient_pad;wide_
 ap.add_argument("--seed", type=int, default=20261101)
 ap.add_argument("--rounds", type=int, default=600)
 ap.add_argument("--head", choices=["direct", "hurdle"], default="hurdle")
+ap.add_argument("--cnn-seeds", default="1,2", help="comma-separated CNN seeds; empty string disables the CNN")
+ap.add_argument("--cnn-epochs", type=int, default=10)
 args = ap.parse_args()
 
 t0 = time.time()
@@ -43,13 +46,15 @@ refs, _ = load_references()
 amb, _ = load_references(DATA / "vtuad/tol_background.parquet")
 
 regs, clfs, n_rows = [], [], 0
+X_cnn, Y_cnn = [], []
 for variants in recipes:
     per = args.n_train // (len(site_bgs) * len(variants))
     Xs, Ys = [], []
     for bg in site_bgs.values():
         for v in variants:
             X, Y = make_set_variant(rng, bg, refs, per, VARIANTS[v], amb); Xs.append(X); Ys.append(Y)
-    Ftr, names = window_features(np.concatenate(Xs)); Ytr = np.concatenate(Ys); n_rows += len(Ytr)
+    Xr = np.concatenate(Xs); Ftr, names = window_features(Xr); Ytr = np.concatenate(Ys); n_rows += len(Ytr)
+    X_cnn.append(Xr.astype(np.float32)); Y_cnn.append(Ytr)
     pos = Ytr > 0
     clfs.append(lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(Ftr, pos.astype(int)), args.rounds))
     if args.head == "hurdle":   # E[y] = P(y > 0) * E[y | y > 0]; no threshold applied
@@ -71,13 +76,26 @@ else:
 score = np.clip(np.mean([m.predict(Fte) for m in clfs], axis=0), 0, 1)
 t_inf = time.time() - t1
 
+# ---- M3 temporal CNN in its own process (OpenMP clash with LightGBM), averaged with M2 ----
+cnn_seeds = [int(x) for x in args.cnn_seeds.split(",") if x.strip()]
+out = Path(__file__).resolve().parents[1] / "submissions"; out.mkdir(exist_ok=True)
+if cnn_seeds:
+    tmp = DATA / "cache" / "predict_cnn"; tmp.mkdir(exist_ok=True)
+    np.savez(tmp / "in.npz", Xtr=np.concatenate(X_cnn), Ytr=np.concatenate(Y_cnn), E_test=Xte.astype(np.float32))
+    cs, cq = [], []
+    for sd in cnn_seeds:
+        subprocess.run([sys.executable, str(Path(__file__).with_name("cnn_worker.py")), str(tmp / "in.npz"), str(tmp / f"out_{sd}.npz"),
+                        str(args.cnn_epochs), str(sd), str(out / f"{args.name}_cnn{sd}.pt")], check=True)
+        o = np.load(tmp / f"out_{sd}.npz"); cs.append(o["P_test"]); cq.append(o["Q_test"])
+    share = np.clip((share + np.clip(np.mean(cs, axis=0), 0, 1)) / 2, 0, 1)
+    score = np.clip((score + np.clip(np.mean(cq, axis=0), 0, 1)) / 2, 0, 1)
+
 sample = pd.read_csv(DATA / "sample_submission.csv", dtype={"ID": str})
 sub = sample[["ID"]].merge(pd.DataFrame({"ID": test["ID"], "share_added_vessel": share, "score_added_vessel": score}), on="ID", how="left")
 assert sub.shape[0] == 1500 and sub.notna().all().all() and sub.ID.is_unique
 assert sub[["share_added_vessel", "score_added_vessel"]].apply(lambda c: c.between(0, 1).all()).all()
-out = Path(__file__).resolve().parents[1] / "submissions"; out.mkdir(exist_ok=True)
 sub.to_csv(out / f"{args.name}.csv", index=False)
-meta = dict(name=args.name, head=args.head, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
+meta = dict(name=args.name, head=args.head, cnn_seeds=cnn_seeds, cnn_epochs=args.cnn_epochs, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
             train_seconds=round(t_train, 1), inference_seconds=round(t_inf, 2), machine=platform.platform(),
             )
 (out / f"{args.name}.json").write_text(json.dumps(meta, indent=1))
