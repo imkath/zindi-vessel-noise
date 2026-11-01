@@ -15,13 +15,13 @@ def encode(X):
     obs = np.isfinite(X).all(axis=2)
     L = 10 ** (X / 10)
     E = np.where(obs, np.nansum(np.where(np.isfinite(L), L, 0), 2), np.nan)
-    ref = nanmedian_ax1(10 * np.log10(E)[..., None])                 # (n, 1)
+    ref = nanmedian_ax1(10 * np.log10(np.maximum(E, 1e-30))[..., None])   # (n, 1); guard log(0)
     rel = X - ref[:, :, None]
     rel_b = X - nanmedian_ax1(X)[:, None, :]
     rel = np.where(obs[..., None], rel, 0.0) / 10.0
     rel_b = np.where(obs[..., None], rel_b, 0.0) / 10.0
     Z = np.concatenate([rel, rel_b, obs[..., None].astype(float)], axis=2)  # (n, 15, 51)
-    return np.nan_to_num(Z, nan=0.0).transpose(0, 2, 1).astype(np.float32)  # (n, 51, 15)
+    return np.nan_to_num(Z, nan=0.0, posinf=0.0, neginf=0.0).transpose(0, 2, 1).astype(np.float32)  # (n, 51, 15)
 
 
 class TemporalCNN(nn.Module):
@@ -45,8 +45,12 @@ class TemporalCNN(nn.Module):
 
 
 def train_cnn(Z, Y, epochs=8, bs=512, lr=2e-3, seed=0, device=None):
+    """CPU by default: deterministic across machines (MPS is seeded but not guaranteed bit-exact)."""
+    import os
     torch.manual_seed(seed); np.random.seed(seed)
-    device = device or ("mps" if torch.backends.mps.is_available() else "cpu")
+    device = device or os.environ.get("ZVN_DEVICE", "cpu")
+    if device == "cpu":
+        torch.use_deterministic_algorithms(True)
     m = TemporalCNN(Z.shape[1]).to(device)
     opt = torch.optim.AdamW(m.parameters(), lr=lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=epochs * (len(Y) // bs + 1))

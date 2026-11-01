@@ -4,6 +4,7 @@ This is the only script that reads Test.csv, and only for inference (QA E1).
 Outputs submissions/<name>.csv with ID, share_added_vessel, score_added_vessel.
 """
 import argparse
+import os
 import json
 import platform
 import subprocess
@@ -95,8 +96,9 @@ sub = sample[["ID"]].merge(pd.DataFrame({"ID": test["ID"], "share_added_vessel":
 assert sub.shape[0] == 1500 and sub.notna().all().all() and sub.ID.is_unique
 assert sub[["share_added_vessel", "score_added_vessel"]].apply(lambda c: c.between(0, 1).all()).all()
 sub.to_csv(out / f"{args.name}.csv", index=False)
-meta = dict(name=args.name, head=args.head, cnn_seeds=cnn_seeds, cnn_epochs=args.cnn_epochs, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
-            train_seconds=round(t_train, 1), inference_seconds=round(t_inf, 2), machine=platform.platform(),
+t_total = time.time() - t0
+meta = dict(name=args.name, total_wall_seconds=round(t_total, 1), cnn_device=os.environ.get("ZVN_DEVICE", "cpu"), head=args.head, cnn_seeds=cnn_seeds, cnn_epochs=args.cnn_epochs, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
+            gbdt_train_seconds=round(t_train, 1), gbdt_inference_seconds=round(t_inf, 2), machine=platform.platform(),
             )
 (out / f"{args.name}.json").write_text(json.dumps(meta, indent=1))
 for i, (r_, c_) in enumerate(zip(regs, clfs)):
