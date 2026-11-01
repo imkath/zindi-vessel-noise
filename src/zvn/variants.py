@@ -7,6 +7,7 @@ variants and judged by their worst case on variants they never saw.
 """
 import numpy as np
 
+from zvn.bioaug import augment_artifacts, augment_background
 from zvn.mix import N_MIN, mix, place_reference, stretch_time
 
 
@@ -83,6 +84,10 @@ def make_set_variant(rng, bgs, refs, n, cfg, ambient_refs=None):
     X = np.empty((n, N_MIN, bgs.shape[2])); Y = np.empty(n)
     for i in range(n):
         b = bgs[rng.integers(len(bgs))]
+        if cfg.get("bio"):
+            b = augment_background(rng, b, *cfg["bio"])
+        if cfg.get("spike"):
+            b = augment_artifacts(rng, b, cfg["spike"])
         r = build_reference(rng, refs[rng.integers(len(refs))], cfg, ambient_refs)
         if cfg["scaling"] == "snr":           # absolute ratio of reference to background energy
             if rng.random() < cfg.get("p0", 0.4):

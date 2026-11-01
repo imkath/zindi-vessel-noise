@@ -29,18 +29,22 @@ ref_val = [r for r, h in zip(refs, rmeta["hull_id"]) if h in val_hulls]
 amb_tr, amb_val = amb[:9], amb[9:]
 tr_sites = [s for s in site_bgs if s not in sum(HELD_OUT.values(), [])]
 
-heads = {"direct": [], "hurdle": [], "big": []}
+import os
+SPIKE = float(os.environ.get("SPIKE", "0")) or None
+BIO = tuple(float(x) for x in os.environ["BIO"].split(",")) if os.environ.get("BIO") else None
+heads = {"direct": [], "hurdle": []}
 for vs in RECIPES:
     per = N_TRAIN // (len(tr_sites) * len(vs)); Xs, Ys = [], []
     for s in tr_sites:
         for v in vs:
-            X, Y = make_set_variant(rng, site_bgs[s], ref_tr, per, VARIANTS[v], amb_tr); Xs.append(X); Ys.append(Y)
+            X, Y = make_set_variant(rng, site_bgs[s], ref_tr, per, {**VARIANTS[v], 'bio': BIO, 'spike': SPIKE}, amb_tr); Xs.append(X); Ys.append(Y)
     F, _ = window_features(np.concatenate(Xs)); Y = np.concatenate(Ys); pos = Y > 0
     heads["direct"].append(lgb.train({**BASE, "objective": "regression"}, lgb.Dataset(F, Y), 600))
     clf = lgb.train({**BASE, "objective": "binary"}, lgb.Dataset(F, pos.astype(int)), 600)
     reg = lgb.train({**BASE, "objective": "regression"}, lgb.Dataset(F[pos], Y[pos]), 600)
     heads["hurdle"].append((clf, reg))
-    heads["big"].append(lgb.train({**BASE, "objective": "regression", "num_leaves": 127, "learning_rate": 0.03,
+    pass  # big head skipped
+    if False: heads["big"].append(lgb.train({**BASE, "objective": "regression", "num_leaves": 127, "learning_rate": 0.03,
                                    "min_data_in_leaf": 50}, lgb.Dataset(F, Y), 1500))
     print("trained recipe", flush=True)
 
@@ -61,6 +65,9 @@ for split, held in HELD_OUT.items():
         for h in heads:
             p = np.clip(predict(h, Fe), 0, 1)
             rows.append(dict(split=split, variant=v, head=h, rmse=np.sqrt(np.mean((p - Ye) ** 2)), fp=p[Ye == 0].mean()))
+    for s in held:
+        Fs = window_features(site_bgs[s][np.random.default_rng(7).choice(len(site_bgs[s]), 1000)])[0]
+        print(f"PURE {s}: hurdle {np.clip(predict('hurdle', Fs), 0, 1).mean():.3f} direct {np.clip(predict('direct', Fs), 0, 1).mean():.3f}", flush=True)
     pure = np.concatenate([site_bgs[s][rng.choice(len(site_bgs[s]), 1000)] for s in held]); Fp = window_features(pure)[0]
     for h in heads:
         rows.append(dict(split=split, variant="F2_pure", head=h, rmse=np.nan, fp=np.clip(predict(h, Fp), 0, 1).mean()))

@@ -78,3 +78,21 @@ def test_mix_with_partial_overlap_of_reference_and_missing_minutes():
     M, yt = mix(bg, ref, 0.25)
     B, Ml = 10 ** (bg / 10), 10 ** (M / 10); obs = np.isfinite(B)
     assert abs(((Ml - B)[obs].sum() / Ml[obs].sum()) - 0.25) < 1e-9 and np.isnan(M[[4, 5, 6]]).all()
+
+
+def test_bio_augmentation_only_raises_background_and_keeps_missing():
+    from zvn.bioaug import augment_background
+    rng = np.random.default_rng(3)
+    bg = rng.normal(80, 2, (15, 25)); bg[2] = np.nan
+    out = augment_background(rng, bg, 1.0, 1.0)
+    assert np.isnan(out[2]).all()
+    assert np.all(out[np.isfinite(bg)] >= bg[np.isfinite(bg)] - 1e-9)
+
+
+def test_startup_spike_raises_one_or_two_minutes_only():
+    from zvn.bioaug import startup_spike
+    rng = np.random.default_rng(4)
+    bg = rng.normal(80, 1, (15, 25))
+    out = startup_spike(rng, bg)
+    raised = (out - bg).max(axis=1) > 10
+    assert 1 <= raised.sum() <= 2 and np.all(out >= bg - 1e-9)

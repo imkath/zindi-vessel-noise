@@ -49,6 +49,19 @@ def window_features(X, mask_gap=False):
     add(np.nansum(e_rel > 6, 1), "n_min_gt6")
     lin = np.where(obs_min, E, 0)
     add(np.sort(lin, 1)[:, -3:].sum(1) / lin.sum(1), "frac_top3")
+    # isolated one-minute spikes (recorder start or file boundary) vs smooth multi-minute passages
+    Ep = np.where(np.isfinite(Edb), Edb, np.nan)
+    left = np.concatenate([np.full((n, 1), np.nan), Ep[:, :-1]], axis=1)
+    right = np.concatenate([Ep[:, 1:], np.full((n, 1), np.nan)], axis=1)
+    neigh = np.fmax(left, right)                                    # loudest observed neighbour
+    iso = Ep - neigh                                               # > 0 only for a local peak
+    add(np.nanmax(np.where(np.isfinite(iso), iso, -99), 1), "iso_peak_db")
+    add(np.nansum(iso > 8, 1), "n_iso_peaks_8db")
+    add(np.where(np.isfinite(Ep[:, 0]) & np.isfinite(Ep[:, 1]), Ep[:, 0] - Ep[:, 1], 0), "first_minus_second_db")
+    hf_iso = np.where(np.isfinite(iso), iso, -99)
+    k_iso = np.argmax(hf_iso, 1)
+    spec_peak = rel[np.arange(n), k_iso] - med_b                    # spectrum of the most isolated minute vs window median
+    add(spec_peak[:, [3, 9, 15, 20, 24]], ["isopk_b3", "isopk_b9", "isopk_b15", "isopk_b20", "isopk_b24"])
     # startup artefact: loudest minute right after a missing position
     after = _nan_after_gap(obs_min)
     k = np.nanargmax(np.where(obs_min, Edb, -np.inf), 1)
