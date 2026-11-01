@@ -26,6 +26,7 @@ ap.add_argument("--recipes", default="base,prior_p20,prior_p60,ambient_pad;wide_
                 help="semicolon-separated variant lists; one model per recipe, predictions averaged")
 ap.add_argument("--seed", type=int, default=20261101)
 ap.add_argument("--rounds", type=int, default=600)
+ap.add_argument("--head", choices=["direct", "hurdle"], default="hurdle")
 args = ap.parse_args()
 
 t0 = time.time()
@@ -49,8 +50,12 @@ for variants in recipes:
         for v in variants:
             X, Y = make_set_variant(rng, bg, refs, per, VARIANTS[v], amb); Xs.append(X); Ys.append(Y)
     Ftr, names = window_features(np.concatenate(Xs)); Ytr = np.concatenate(Ys); n_rows += len(Ytr)
-    regs.append(lgb.train(PARAMS, lgb.Dataset(Ftr, Ytr), args.rounds))
-    clfs.append(lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(Ftr, (Ytr > 0).astype(int)), args.rounds))
+    pos = Ytr > 0
+    clfs.append(lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(Ftr, pos.astype(int)), args.rounds))
+    if args.head == "hurdle":   # E[y] = P(y > 0) * E[y | y > 0]; no threshold applied
+        regs.append(lgb.train(PARAMS, lgb.Dataset(Ftr[pos], Ytr[pos]), args.rounds))
+    else:
+        regs.append(lgb.train(PARAMS, lgb.Dataset(Ftr, Ytr), args.rounds))
 t_train = time.time() - t0
 
 # ---- inference only ----
@@ -59,7 +64,10 @@ cols = [c for c in test.columns if c != "ID"]
 Xte = test[cols].to_numpy(np.float64).reshape(-1, 15, 25)
 t1 = time.time()
 Fte = window_features(Xte)[0]
-share = np.clip(np.mean([m.predict(Fte) for m in regs], axis=0), 0, 1)
+if args.head == "hurdle":
+    share = np.clip(np.mean([c.predict(Fte) * np.clip(r.predict(Fte), 0, 1) for c, r in zip(clfs, regs)], axis=0), 0, 1)
+else:
+    share = np.clip(np.mean([m.predict(Fte) for m in regs], axis=0), 0, 1)
 score = np.clip(np.mean([m.predict(Fte) for m in clfs], axis=0), 0, 1)
 t_inf = time.time() - t1
 
@@ -69,7 +77,7 @@ assert sub.shape[0] == 1500 and sub.notna().all().all() and sub.ID.is_unique
 assert sub[["share_added_vessel", "score_added_vessel"]].apply(lambda c: c.between(0, 1).all()).all()
 out = Path(__file__).resolve().parents[1] / "submissions"; out.mkdir(exist_ok=True)
 sub.to_csv(out / f"{args.name}.csv", index=False)
-meta = dict(name=args.name, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
+meta = dict(name=args.name, head=args.head, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
             train_seconds=round(t_train, 1), inference_seconds=round(t_inf, 2), machine=platform.platform(),
             )
 (out / f"{args.name}.json").write_text(json.dumps(meta, indent=1))
