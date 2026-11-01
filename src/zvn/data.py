@@ -1,0 +1,58 @@
+"""Load South African backgrounds and VTUAD passage references as 15 x 25 linear-energy arrays."""
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from zvn.tol import BAND_NAMES
+
+DATA = Path(__file__).resolve().parents[2] / "data"
+N_MIN, N_BAND = 15, 25
+
+
+def site_minute_grid(path, min_dur=55):
+    """One row per wall-clock minute between the first and last record of each recorder.
+
+    Minutes without a record, with dur < min_dur, or with a non-finite band are NaN,
+    so duty-cycled recorders yield windows with missing minute positions.
+    """
+    cols = ["site", "recorder", "t", "dur"] + BAND_NAMES
+    d = pd.read_parquet(path, columns=cols)
+    out = []
+    for rec, g in d.groupby("recorder"):
+        g = g.assign(minute=g["t"].dt.floor("min")).drop_duplicates("minute").set_index("minute").sort_index()
+        bad = (g["dur"] < min_dur) | ~np.isfinite(g[BAND_NAMES]).all(axis=1)
+        g.loc[bad, BAND_NAMES] = np.nan
+        idx = pd.date_range(g.index[0], g.index[-1], freq="min")
+        lv = g[BAND_NAMES].reindex(idx).to_numpy(np.float64)
+        out.append({"site": g["site"].iloc[0], "recorder": rec, "time": idx, "db": lv})
+    return out
+
+
+def background_windows(grids, min_observed=10, stride=5):
+    """Cut 15-minute windows (stride in minutes) keeping at least `min_observed` observed minutes."""
+    X, meta = [], []
+    for g in grids:
+        db = g["db"]
+        obs = np.isfinite(db).all(axis=1)
+        for s in range(0, len(db) - N_MIN + 1, stride):
+            if obs[s : s + N_MIN].sum() >= min_observed:
+                X.append(db[s : s + N_MIN])
+                meta.append((g["site"], g["recorder"], g["time"][s]))
+    return np.stack(X), pd.DataFrame(meta, columns=["site", "recorder", "start"])
+
+
+def load_references(tol_file=DATA / "vtuad/tol_vessel.parquet", registry=DATA / "vtuad/registry_anonymized.csv"):
+    """List of (minutes x 25) linear-power arrays plus metadata (hull_id, label) per VTUAD clip."""
+    tol = pd.read_parquet(tol_file)
+    reg = pd.read_csv(registry)
+    reg["key"] = reg["path"].str.replace("./", "", regex=False)
+    tol["key"] = tol["member"].str.split("/").str[-2:].str.join("/")
+    refs, meta = [], []
+    for key, g in tol.groupby("key", sort=True):
+        r = reg.loc[reg["key"] == key]
+        if r.empty:
+            continue
+        refs.append(g.sort_values("minute")[BAND_NAMES].to_numpy(np.float64))
+        meta.append({"key": key, "hull_id": r["hull_id"].iloc[0], "label": r["label"].iloc[0]})
+    return refs, pd.DataFrame(meta)
