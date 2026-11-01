@@ -10,8 +10,34 @@ def sample_target(rng, p0, low, high):
     return 0.0 if rng.random() < p0 else rng.uniform(low, high)
 
 
-def place_reference(rng, ref, max_tilt_db=6.0):
-    """Put a passage (k x 25 linear power) at a random offset inside 15 minute slots, with a spectral tilt."""
+def stretch_time(ref, factor):
+    """Resample a passage along time (linear interpolation of log power), keeping at least one minute."""
+    k = ref.shape[0]
+    n = max(1, int(round(k * factor)))
+    if n == k:
+        return ref
+    src = np.linspace(0, k - 1, n)
+    logp = np.log(ref)
+    out = np.empty((n, ref.shape[1]))
+    for b in range(ref.shape[1]):
+        out[:, b] = np.interp(src, np.arange(k), logp[:, b])
+    return np.exp(out)
+
+
+def low_cut(fc_hz, slope_db_oct=12.0):
+    """Gain per band of a smooth high-pass (shallow-water modal cutoff), 1 above fc."""
+    octs = np.log2(np.maximum(fc_hz / CENTRES, 1.0))
+    return 10 ** (-slope_db_oct * octs / 10)
+
+
+def place_reference(rng, ref, max_tilt_db=6.0, stretch=(0.6, 1.6), p_cut=0.5, cut_hz=(30.0, 150.0)):
+    """Put a passage (k x 25 linear power) at a random offset inside 15 minute slots.
+
+    Varies the time trajectory (stretch, offset, crop) and the relative channel
+    (spectral tilt around 1 kHz and, with probability p_cut, a low-frequency cutoff).
+    """
+    if stretch is not None:
+        ref = stretch_time(ref, np.exp(rng.uniform(np.log(stretch[0]), np.log(stretch[1]))))
     k = ref.shape[0]
     if k > N_MIN:
         s = rng.integers(0, k - N_MIN + 1)
@@ -20,6 +46,8 @@ def place_reference(rng, ref, max_tilt_db=6.0):
     off = rng.integers(0, N_MIN - k + 1)
     tilt = rng.uniform(-max_tilt_db, max_tilt_db)  # dB per decade around 1 kHz
     gain_f = 10 ** (tilt * np.log10(CENTRES / 1000.0) / 10)
+    if rng.random() < p_cut:
+        gain_f = gain_f * low_cut(rng.uniform(*cut_hz))
     out[off : off + k] = ref * gain_f
     return out
 

@@ -36,3 +36,23 @@ def test_zero_targets_present_in_sets():
     bgs = rng.normal(80, 3, (50, 15, 25)); refs = [rng.uniform(1e7, 1e8, (4, 25))]
     _, Y, _ = make_set(rng, bgs, refs, 2000, p0=0.47)
     assert 0.42 < (Y == 0).mean() < 0.52
+
+
+def test_stretch_changes_duration_and_keeps_levels():
+    from zvn.mix import stretch_time
+    r = np.tile(np.array([1.0, 4.0, 16.0, 4.0, 1.0])[:, None], (1, 25))
+    s = stretch_time(r, 2.0)
+    assert s.shape == (10, 25)
+    # the peak can fall between resampled minutes; it must stay the loudest region and not exceed the original
+    assert 0.6 * 16.0 <= s.max() <= 16.0 and np.isclose(s.min(), 1.0)
+    assert 3 <= int(np.argmax(s[:, 0])) <= 6
+    assert stretch_time(r, 0.1).shape == (1, 25)
+
+
+def test_low_cut_attenuates_only_below_cutoff():
+    from zvn.mix import low_cut
+    from zvn.tol import CENTRES
+    g = low_cut(100.0, 12.0)
+    assert np.all(g[CENTRES >= 100.0] == 1.0)
+    i = int(np.argmin(np.abs(CENTRES - 50.1)))  # one octave below 100 Hz -> about -12 dB
+    assert abs(10 * np.log10(g[i]) + 12.0 * np.log2(100.0 / CENTRES[i])) < 1e-9

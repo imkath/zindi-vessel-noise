@@ -1,0 +1,109 @@
+"""Generator variants: plausible ways the organisers may have built the test mixtures.
+
+The organisers only state that VTUAD passages were converted to minute bands, that absolute gain
+was discarded and that time trajectories, relative channel and energy were varied. Everything else
+(scaling rule, ambient padding, placement, target prior) is unknown, so models are trained on some
+variants and judged by their worst case on variants they never saw.
+"""
+import numpy as np
+
+from zvn.mix import N_MIN, mix, place_reference, stretch_time
+
+
+def _solve_upper(p0, low, target=0.0606, c=0.1, log=False):
+    """Upper bound b of the positive-target distribution so that E[(y - c)^2] == target."""
+    def moment(b):
+        y = np.exp(np.linspace(np.log(low), np.log(b), 4001)) if log else np.linspace(low, b, 4001)
+        return p0 * c**2 + (1 - p0) * np.mean((y - c) ** 2)
+    lo, hi = low + 1e-4, 0.999
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if moment(mid) < target else (lo, mid)
+    return (lo + hi) / 2
+
+
+PRIORS = {
+    "p47_unif": dict(p0=0.47, low=0.02, log=False),
+    "p20_unif": dict(p0=0.20, low=0.02, log=False),
+    "p60_unif": dict(p0=0.60, low=0.02, log=False),
+    "p15_logu": dict(p0=0.15, low=0.01, log=True),
+}
+def prior_moment(p, c=0.1):
+    y = np.exp(np.linspace(np.log(p["low"]), np.log(p["high"]), 4001)) if p["log"] else np.linspace(p["low"], p["high"], 4001)
+    return p["p0"] * c**2 + (1 - p["p0"]) * np.mean((y - c) ** 2)
+
+
+for _k, _p in PRIORS.items():
+    _p["high"] = _solve_upper(_p["p0"], _p["low"], log=_p["log"])
+    # every prior must actually satisfy the published benchmark constraint (QA B7)
+    assert abs(prior_moment(_p) - 0.0606) < 5e-4, f"prior {_k} cannot meet E[(y-0.1)^2]=0.0606"
+
+
+def sample_prior(rng, name):
+    p = PRIORS[name]
+    if rng.random() < p["p0"]:
+        return 0.0
+    if p["log"]:
+        return float(np.exp(rng.uniform(np.log(p["low"]), np.log(p["high"]))))
+    return float(rng.uniform(p["low"], p["high"]))
+
+
+def ambient_segment(rng, ambient_refs, n=N_MIN):
+    a = ambient_refs[rng.integers(len(ambient_refs))]
+    s = rng.integers(0, max(1, a.shape[0] - n + 1))
+    seg = a[s : s + n]
+    if seg.shape[0] < n:
+        seg = np.vstack([seg, seg[-1:].repeat(n - seg.shape[0], 0)])
+    return seg
+
+
+def build_reference(rng, ref, cfg, ambient_refs):
+    """15 x 25 linear reference following the variant's placement and padding rules."""
+    if cfg["placement"] == "full":           # passage stretched over the whole window
+        r = stretch_time(ref, N_MIN / ref.shape[0])[:N_MIN]
+        out = place_reference(rng, r, stretch=None, p_cut=cfg.get("p_cut", 0.5))
+    elif cfg["placement"] == "center":
+        out = place_reference(rng, ref, stretch=cfg.get("stretch", (0.6, 1.6)), p_cut=cfg.get("p_cut", 0.5))
+        k = int((out.sum(1) > 0).sum())
+        if 0 < k < N_MIN:
+            rows = out[out.sum(1) > 0]; out = np.zeros_like(out); s = (N_MIN - k) // 2; out[s : s + k] = rows
+    else:                                     # random offset (default)
+        out = place_reference(rng, ref, stretch=cfg.get("stretch", (0.6, 1.6)), p_cut=cfg.get("p_cut", 0.5))
+    if cfg.get("ambient_pad") and ambient_refs:
+        on = out.sum(1) > 0
+        if on.any() and (~on).any():
+            amb = ambient_segment(rng, ambient_refs)
+            floor = np.min(out[on], axis=0)                       # quietest passage minute ~ its own ambient
+            amb = amb * (floor / np.maximum(np.median(amb, axis=0), 1e-30))
+            out[~on] = amb[~on]
+    return out
+
+
+def make_set_variant(rng, bgs, refs, n, cfg, ambient_refs=None):
+    X = np.empty((n, N_MIN, bgs.shape[2])); Y = np.empty(n)
+    for i in range(n):
+        b = bgs[rng.integers(len(bgs))]
+        r = build_reference(rng, refs[rng.integers(len(refs))], cfg, ambient_refs)
+        if cfg["scaling"] == "snr":           # absolute ratio of reference to background energy
+            if rng.random() < cfg.get("p0", 0.4):
+                X[i], Y[i] = b.copy(), 0.0; continue
+            B = 10 ** (b / 10); obs = np.isfinite(B)
+            snr = 10 ** (rng.uniform(*cfg.get("snr_db", (-20.0, 5.0))) / 10)
+            y = snr * B[obs].sum() / (snr * B[obs].sum() + B[obs].sum())  # share implied by the SNR
+            X[i], Y[i] = mix(b, r, y)
+        else:
+            X[i], Y[i] = mix(b, r, sample_prior(rng, cfg["prior"]))
+    return X, Y
+
+
+VARIANTS = {
+    "base":        dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False),
+    "prior_p20":   dict(scaling="share", prior="p20_unif", placement="random", ambient_pad=False),
+    "prior_p60":   dict(scaling="share", prior="p60_unif", placement="random", ambient_pad=False),
+    "prior_logu":  dict(scaling="share", prior="p15_logu", placement="random", ambient_pad=False),
+    "ambient_pad": dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=True),
+    "full_window": dict(scaling="share", prior="p47_unif", placement="full", ambient_pad=False),
+    "centered":    dict(scaling="share", prior="p47_unif", placement="center", ambient_pad=False),
+    "snr_scaling": dict(scaling="snr", p0=0.4, snr_db=(-20.0, 5.0), placement="random", ambient_pad=False),
+    "no_aug":      dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, stretch=None, p_cut=0.0),
+}
