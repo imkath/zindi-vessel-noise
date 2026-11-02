@@ -16,7 +16,9 @@ from zvn.variants import VARIANTS, make_set_variant  # noqa: E402
 
 SEED = 20261101
 RECIPES = [["base", "prior_p20", "prior_p60", "ambient_pad"], ["wide_tilt", "wide_tilt_p20", "wide_tilt_amb", "wide_tilt_full"]]
-TRAIN_OPTS = {"bg05": dict(bg_resp=0.5), "bg05_swell": dict(bg_resp=0.5, swell=0.15)}
+TRAIN_OPTS = {"bg05": dict(bg_resp=0.5), "bg05_swell": dict(bg_resp=0.5, swell=0.15),
+              "diverse": dict(bg_resp=0.5, swell=0.15, spike=0.15)}
+EXTRA_RECIPE = {"diverse": ["stretch3"]}
 HELD = {"hard": ["7 St_Francis", "3 Cape_Recife", "6 Riy_Banks"], "easy": ["13 Saldhana Bay", "2 Durban"]}
 STRONG = dict(bg_resp=1.0, bg_resp_kw=dict(max_tilt=20.0, max_ripple=10.0))
 SCEN = {
@@ -25,6 +27,8 @@ SCEN = {
     "ood_swell": {**VARIANTS["base"], "swell": 0.5, "swell_db": 15.0},
     "ood_both": {**VARIANTS["base"], **STRONG, "swell": 0.5, "swell_db": 15.0},
     "ood_both_p60": {**VARIANTS["prior_p60"], **STRONG, "swell": 0.5, "swell_db": 15.0},
+    "ood_spikes": {**VARIANTS["base"], "spike": 0.6},
+    "ood_all_stretch": {**VARIANTS["base"], **STRONG, "swell": 0.5, "swell_db": 15.0, "spike": 0.4, "stretch": (1.0, 3.0)},
 }
 PARAMS = dict(learning_rate=0.05, num_leaves=63, min_data_in_leaf=100, feature_fraction=0.8, bagging_fraction=0.8,
               bagging_freq=1, lambda_l2=1.0, verbose=-1, seed=SEED, deterministic=True, force_row_wise=True)
@@ -39,7 +43,7 @@ tr_sites = [s for s in site_bgs if s not in sum(HELD.values(), [])]
 models = {}
 for name, opt in TRAIN_OPTS.items():
     ms = []
-    for vs in RECIPES:
+    for vs in [r + EXTRA_RECIPE.get(name, []) for r in RECIPES]:
         per = 60_000 // (len(tr_sites) * len(vs)); Xs, Ys = [], []
         for s in tr_sites:
             for v in vs:

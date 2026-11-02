@@ -120,6 +120,7 @@ VARIANTS = {
     "wide_tilt_p20": dict(scaling="share", prior="p20_unif", placement="random", ambient_pad=False, tilt_range=(-15.0, 12.0)),
     "wide_tilt_amb": dict(scaling="share", prior="p60_unif", placement="random", ambient_pad=True, tilt_range=(-15.0, 12.0)),
     "wide_tilt_full": dict(scaling="share", prior="p47_unif", placement="full", ambient_pad=False, tilt_range=(-15.0, 12.0)),
+    "stretch3":    dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, stretch=(1.0, 3.0), tilt_range=(-15.0, 12.0)),
     "hf_extreme":  dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-20.0, -12.0)),
     "no_aug":      dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, stretch=None, p_cut=0.0),
 }

@@ -16,3 +16,4 @@ __pycache__/
 outputs_*.log
 submissions/
 outputs/
+local/
