@@ -7,7 +7,7 @@ variants and judged by their worst case on variants they never saw.
 """
 import numpy as np
 
-from zvn.bioaug import augment_artifacts, augment_background, station_response
+from zvn.bioaug import augment_artifacts, augment_background, loudness_swell, station_response
 from zvn.mix import N_MIN, mix, place_reference, stretch_time
 
 
@@ -87,7 +87,9 @@ def make_set_variant(rng, bgs, refs, n, cfg, ambient_refs=None):
         if cfg.get("bio"):
             b = augment_background(rng, b, *cfg["bio"])
         if cfg.get("bg_resp") and rng.random() < cfg["bg_resp"]:
-            b = station_response(rng, b)
+            b = station_response(rng, b, **cfg.get("bg_resp_kw", {}))
+        if cfg.get("swell") and rng.random() < cfg["swell"]:
+            b = loudness_swell(rng, b, cfg.get("swell_db", 10.0))
         if cfg.get("spike"):
             b = augment_artifacts(rng, b, cfg["spike"])
         r = build_reference(rng, refs[rng.integers(len(refs))], cfg, ambient_refs)

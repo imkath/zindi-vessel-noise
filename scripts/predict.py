@@ -31,6 +31,7 @@ ap.add_argument("--rounds", type=int, default=600)
 ap.add_argument("--head", choices=["direct", "hurdle"], default="hurdle")
 ap.add_argument("--cnn-seeds", default="1,2", help="comma-separated CNN seeds; empty string disables the CNN")
 ap.add_argument("--cnn-epochs", type=int, default=10)
+ap.add_argument("--shrink", default="", help="a,c: final share = a*share + (1-a)*c, calibrated on own validation (robust_eval.py)")
 ap.add_argument("--bg-resp", type=float, default=0.0, help="probability of the unknown-station background response augmentation")
 args = ap.parse_args()
 
@@ -92,13 +93,17 @@ if cnn_seeds:
     share = np.clip((share + np.clip(np.mean(cs, axis=0), 0, 1)) / 2, 0, 1)
     score = np.clip((score + np.clip(np.mean(cq, axis=0), 0, 1)) / 2, 0, 1)
 
+if args.shrink:
+    a_, c_ = (float(x) for x in args.shrink.split(","))
+    share = np.clip(a_ * share + (1 - a_) * c_, 0, 1)
+
 sample = pd.read_csv(DATA / "sample_submission.csv", dtype={"ID": str})
 sub = sample[["ID"]].merge(pd.DataFrame({"ID": test["ID"], "share_added_vessel": share, "score_added_vessel": score}), on="ID", how="left")
 assert sub.shape[0] == 1500 and sub.notna().all().all() and sub.ID.is_unique
 assert sub[["share_added_vessel", "score_added_vessel"]].apply(lambda c: c.between(0, 1).all()).all()
 sub.to_csv(out / f"{args.name}.csv", index=False)
 t_total = time.time() - t0
-meta = dict(bg_resp=args.bg_resp, name=args.name, total_wall_seconds=round(t_total, 1), cnn_device=os.environ.get("ZVN_DEVICE", "cpu"), head=args.head, cnn_seeds=cnn_seeds, cnn_epochs=args.cnn_epochs, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
+meta = dict(shrink=args.shrink, bg_resp=args.bg_resp, name=args.name, total_wall_seconds=round(t_total, 1), cnn_device=os.environ.get("ZVN_DEVICE", "cpu"), head=args.head, cnn_seeds=cnn_seeds, cnn_epochs=args.cnn_epochs, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
             gbdt_train_seconds=round(t_train, 1), gbdt_inference_seconds=round(t_inf, 2), machine=platform.platform(),
             )
 (out / f"{args.name}.json").write_text(json.dumps(meta, indent=1))

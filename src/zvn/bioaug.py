@@ -72,3 +72,12 @@ def station_response(rng, bg_db, max_tilt=12.0, max_ripple=6.0):
     ripple = sum(rng.uniform(-max_ripple, max_ripple) / 2 * np.cos(2 * np.pi * rng.uniform(0.5, 2.0) * x + rng.uniform(0, 2 * np.pi))
                  for _ in range(2))
     return bg_db + (tilt + ripple)[None, :]
+
+
+def loudness_swell(rng, bg_db, max_db=10.0):
+    """Nuisance with zero target: the background itself swells and fades over minutes (wind, choruses,
+    distant traffic), broadband, so a temporal rise alone is not evidence of an added passage.
+    Idea taken from the public pilot shared on the challenge forum (blucca, thread 35443)."""
+    t = np.arange(15)
+    env = np.exp(-0.5 * ((t - rng.uniform(0, 14)) / rng.uniform(1.5, 6.0)) ** 2)
+    return bg_db + rng.uniform(0, max_db) * env[:, None]

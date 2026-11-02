@@ -106,3 +106,12 @@ def test_station_response_is_smooth_and_keeps_missing():
     d = out[0] - bg[0]
     assert np.isnan(out[4]).all() and np.allclose(out[0], out[1])        # same response every minute
     assert np.abs(np.diff(d)).max() < 6.0                                  # smooth across bands
+
+
+def test_loudness_swell_raises_levels_smoothly():
+    from zvn.bioaug import loudness_swell
+    rng = np.random.default_rng(12)
+    bg = np.full((15, 25), 80.0)
+    out = loudness_swell(rng, bg)
+    d = out[:, 0] - 80.0
+    assert np.all(d >= 0) and np.allclose(out - bg, d[:, None])     # same rise in every band
