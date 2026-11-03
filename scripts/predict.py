@@ -32,6 +32,7 @@ ap.add_argument("--head", choices=["direct", "hurdle"], default="hurdle")
 ap.add_argument("--cnn-seeds", default="1,2", help="comma-separated CNN seeds; empty string disables the CNN")
 ap.add_argument("--cnn-epochs", type=int, default=10)
 ap.add_argument("--shrink", default="", help="a,c: final share = a*share + (1-a)*c, calibrated on own validation (robust_eval.py)")
+ap.add_argument("--ext-bg", action="store_true", help="also train on declared external backgrounds in data/cache_ext (NOAA SoundCoop HMD)")
 ap.add_argument("--aug", default="", help="extra background augmentations, e.g. swell=0.15,spike=0.15")
 ap.add_argument("--bg-resp", type=float, default=0.0, help="probability of the unknown-station background response augmentation")
 args = ap.parse_args()
@@ -49,6 +50,10 @@ for cf in sorted((DATA / "cache").glob("*_win.npy")):
     assert cf.name[:2].isdigit(), f"unexpected background cache {cf.name}: only the 10 South African sites may train"
     site_bgs[cf.name] = np.load(cf).astype(np.float64)
 assert len(site_bgs) == 10, f"expected 10 South African sites, found {len(site_bgs)}"
+if args.ext_bg:
+    for cf in sorted((DATA / "cache_ext").glob("ext_*_win.npy")):
+        site_bgs[cf.name] = np.load(cf).astype(np.float64)
+    assert len(site_bgs) == 15, f"expected 10 SA + 5 external stations, found {len(site_bgs)}"
 refs, _ = load_references()
 amb, _ = load_references(DATA / "vtuad/tol_background.parquet")
 
@@ -107,7 +112,7 @@ assert sub.shape[0] == 1500 and sub.notna().all().all() and sub.ID.is_unique
 assert sub[["share_added_vessel", "score_added_vessel"]].apply(lambda c: c.between(0, 1).all()).all()
 sub.to_csv(out / f"{args.name}.csv", index=False)
 t_total = time.time() - t0
-meta = dict(aug=AUG, shrink=args.shrink, bg_resp=args.bg_resp, name=args.name, total_wall_seconds=round(t_total, 1), cnn_device=os.environ.get("ZVN_DEVICE", "cpu"), head=args.head, cnn_seeds=cnn_seeds, cnn_epochs=args.cnn_epochs, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
+meta = dict(ext_bg=bool(args.ext_bg), n_background_sources=len(site_bgs), aug=AUG, shrink=args.shrink, bg_resp=args.bg_resp, name=args.name, total_wall_seconds=round(t_total, 1), cnn_device=os.environ.get("ZVN_DEVICE", "cpu"), head=args.head, cnn_seeds=cnn_seeds, cnn_epochs=args.cnn_epochs, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
             gbdt_train_seconds=round(t_train, 1), gbdt_inference_seconds=round(t_inf, 2), machine=platform.platform(),
             )
 (out / f"{args.name}.json").write_text(json.dumps(meta, indent=1))
