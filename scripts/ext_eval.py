@@ -19,7 +19,7 @@ SEED = 20261101
 N_PER_RECIPE = 60_000
 A = ["base", "prior_p20", "prior_p60", "ambient_pad"]; B = ["wide_tilt", "wide_tilt_p20", "wide_tilt_amb", "wide_tilt_full"]
 DIV = dict(bg_resp=0.5, swell=0.15, spike=0.15)
-CANDS = {  # name: (recipes, aug, cnn, shrink)
+CANDS_ALL = {  # name: (recipes, aug, cnn, shrink)
     "m2m3_v2": ([A, B], {}, True, None),
     "m2m3_bg05_v1": ([A, B], dict(bg_resp=0.5), True, None),
     "m2_bg05_v1": ([A, B], dict(bg_resp=0.5), False, None),
@@ -27,20 +27,26 @@ CANDS = {  # name: (recipes, aug, cnn, shrink)
     "diverse_shr_v1": ([A + ["stretch3"], B + ["stretch3"]], DIV, False, (0.90, 0.05)),
     "diverse_cnn_shr_v1": ([A + ["stretch3"], B + ["stretch3"]], DIV, True, (0.95, 0.05)),
 }
+import itertools, os
+CANDS = {k: v for k, v in CANDS_ALL.items() if k in os.environ.get("ONLY", ",".join(CANDS_ALL)).split(",")}
 PARAMS = dict(learning_rate=0.05, num_leaves=63, min_data_in_leaf=100, feature_fraction=0.8, bagging_fraction=0.8,
               bagging_freq=1, lambda_l2=1.0, verbose=-1, seed=SEED, deterministic=True, force_row_wise=True)
 rng = np.random.default_rng(SEED)
 sa = {cf.name: np.load(cf).astype(np.float64) for cf in sorted((DATA / "cache").glob("*_win.npy")) if not cf.name.startswith("ext_")}
-ext = {cf.name[4:-8]: np.load(cf).astype(np.float64) for cf in sorted((DATA / "cache").glob("ext_*_win.npy"))}
+ext = {cf.name[4:-8]: np.load(cf).astype(np.float64) for cf in sorted((DATA / "cache_ext").glob("ext_*_win.npy"))}
 refs, rmeta = load_references(); amb, _ = load_references(DATA / "vtuad/tol_background.parquet")
 hulls = rmeta["hull_id"].unique(); val_hulls = set(rng.choice(hulls, size=len(hulls) // 4, replace=False))
 ref_tr = [r for r, h in zip(refs, rmeta["hull_id"]) if h not in val_hulls]; ref_val = [r for r, h in zip(refs, rmeta["hull_id"]) if h in val_hulls]
 
 # fixed evaluation sets (same for every candidate)
+import os
 ev_rng = np.random.default_rng(7)
 evals, labels = {}, {}
+PRIORS_EVAL = os.environ.get("PRIORS", "base").split(",")
 for st, bg in ext.items():
-    X, Y = make_set_variant(ev_rng, bg, ref_val, 1000, VARIANTS["base"], amb[9:]); evals[f"mix__{st}"] = X; labels[f"mix__{st}"] = Y
+    for pv in PRIORS_EVAL:
+        tag = "" if pv == "base" else f"@{pv}"
+        X, Y = make_set_variant(ev_rng, bg, ref_val, 1000, VARIANTS[pv], amb[9:]); evals[f"mix__{st}{tag}"] = X; labels[f"mix__{st}{tag}"] = Y
     evals[f"pure__{st}"] = bg[ev_rng.choice(len(bg), min(300, len(bg)), replace=False)]
 
 rows = []
@@ -62,6 +68,20 @@ for name, (recipes, aug, cnn, shrink) in CANDS.items():
         subprocess.run([sys.executable, str(Path(__file__).with_name("cnn_worker.py")), str(tmp / "in.npz"), str(tmp / "out.npz"), "10", "1"], check=True)
         co = np.load(tmp / "out.npz")
         P = {k: (p + np.clip(co["P_" + k], 0, 1)) / 2 for k, p in P.items()}
+    if os.environ.get("CALIB"):
+        # minimax over external stations on the full evaluation (mixtures and pure backgrounds), own data only
+        best = None
+        for a, c in itertools.product(np.round(np.arange(0.3, 1.01, 0.05), 2), [0.0, 0.025, 0.05, 0.075, 0.1, 0.15]):
+            errs = []
+            for st in ext:
+              for pv in PRIORS_EVAL:
+                tag = "" if pv == "base" else f"@{pv}"
+                y = np.concatenate([labels[f"mix__{st}{tag}"], np.zeros(len(evals[f"pure__{st}"]))])
+                p = a * np.concatenate([P[f"mix__{st}{tag}"], P[f"pure__{st}"]]) + (1 - a) * c
+                errs.append(np.sqrt(np.mean((p - y) ** 2)))
+            if best is None or max(errs) < best[0] - 1e-9:
+                best = (max(errs), float(np.mean(errs)), a, c)
+        print(f"CALIB {name}: peor={best[0]:.4f} media={best[1]:.4f} a={best[2]} c={best[3]}", flush=True)
     if shrink:
         P = {k: shrink[0] * p + (1 - shrink[0]) * shrink[1] for k, p in P.items()}
     for st in ext:

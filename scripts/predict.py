@@ -46,7 +46,9 @@ AUG = {k: float(v) for k, v in (kv.split("=") for kv in args.aug.split(",") if k
 
 site_bgs = {}
 for cf in sorted((DATA / "cache").glob("*_win.npy")):
+    assert cf.name[:2].isdigit(), f"unexpected background cache {cf.name}: only the 10 South African sites may train"
     site_bgs[cf.name] = np.load(cf).astype(np.float64)
+assert len(site_bgs) == 10, f"expected 10 South African sites, found {len(site_bgs)}"
 refs, _ = load_references()
 amb, _ = load_references(DATA / "vtuad/tol_background.parquet")
 

@@ -24,5 +24,5 @@ for f in sorted(glob.glob(str(Path(__file__).resolve().parents[1] / "data/ext_hm
         if np.isfinite(w).all(axis=1).sum() >= 10:
             out.setdefault(st, []).append(w)
 for st, ws in out.items():
-    np.save(Path(__file__).resolve().parents[1] / f"data/cache/ext_{st}_win.npy", np.stack(ws).astype(np.float32))
+    np.save(Path(__file__).resolve().parents[1] / f"data/cache_ext/ext_{st}_win.npy", np.stack(ws).astype(np.float32))
     print(st, len(ws), "ventanas | mediana dB por banda (cada 6):", np.round(np.nanmedian(np.stack(ws), axis=(0, 1))[::6], 1))
