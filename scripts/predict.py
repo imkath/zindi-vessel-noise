@@ -38,11 +38,18 @@ ap.add_argument("--bg-resp", type=float, default=0.0, help="probability of the u
 args = ap.parse_args()
 
 t0 = time.time()
+# preflight: refuse to start a long run when the Mac is already swapping heavily (avoids multi-hour stalls)
+import subprocess as _sp
+_swap = _sp.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True).stdout
+_used = float(_swap.split("used = ")[1].split("M")[0]) if "used = " in _swap else 0.0
+if _used > 3500 and not os.environ.get("ZVN_IGNORE_SWAP"):
+    sys.exit(f"Swap en uso {_used:.0f} MB: el Mac está sin memoria. Cerrar navegadores o sesiones antes de correr (o ZVN_IGNORE_SWAP=1).")
 rng = np.random.default_rng(args.seed)
 PARAMS = dict(objective="regression", learning_rate=0.05, num_leaves=63, min_data_in_leaf=100, feature_fraction=0.8,
               bagging_fraction=0.8, bagging_freq=1, lambda_l2=1.0, verbose=-1, seed=args.seed, deterministic=True,
               force_row_wise=True, num_threads=4)
 recipes = [r.split(",") for r in args.recipes.split(";")]
+cnn_seeds = [int(x) for x in args.cnn_seeds.split(",") if x.strip()]
 AUG = {k: float(v) for k, v in (kv.split("=") for kv in args.aug.split(",") if kv)}
 
 site_bgs = {}
@@ -66,7 +73,10 @@ for variants in recipes:
         for v in variants:
             X, Y = make_set_variant(rng, bg, refs, per, {**VARIANTS[v], "bg_resp": args.bg_resp, **AUG}, amb); Xs.append(X); Ys.append(Y)
     Xr = np.concatenate(Xs); Ftr, names = window_features(Xr); Ytr = np.concatenate(Ys); n_rows += len(Ytr)
-    X_cnn.append(Xr.astype(np.float32)); Y_cnn.append(Ytr)
+    if cnn_seeds:
+        X_cnn.append(Xr.astype(np.float32)); Y_cnn.append(Ytr)
+    del Xr, Xs
+    import gc; gc.collect()
     pos = Ytr > 0
     clfs.append(lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(Ftr, pos.astype(int)), args.rounds))
     if args.head == "hurdle":   # E[y] = P(y > 0) * E[y | y > 0]; no threshold applied
