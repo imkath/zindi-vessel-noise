@@ -9,6 +9,7 @@ import numpy as np
 
 from zvn.bioaug import augment_artifacts, augment_background, loudness_swell, station_response
 from zvn.mix import N_MIN, mix, place_reference, stretch_time
+from zvn.tol import CENTRES
 
 
 def _solve_upper(p0, low, target=0.0606, c=0.1, log=False):
@@ -58,9 +59,30 @@ def ambient_segment(rng, ambient_refs, n=N_MIN):
     return seg
 
 
+def cpa_passage(rng, ref):
+    """Synthetic passage with a physical closest-point-of-approach envelope (15 x 25 linear power).
+
+    Spectral template = mean spectrum of a real VTUAD passage. Received level relative to the CPA:
+    -10*k*log10(1 + ((t - t0)/tau)^2), tau = CPA distance / speed in minutes, k = 1.5 (shallow) to 2
+    (spherical). Away from the CPA low frequencies lose more (range-dependent low-frequency cutoff),
+    so the envelope is coherent across bands but not identical in every band.
+    """
+    template = ref.mean(axis=0)
+    t = np.arange(N_MIN, dtype=float)
+    t0 = rng.uniform(-3, N_MIN + 2); tau = np.exp(rng.uniform(np.log(1.0), np.log(8.0))); k = rng.uniform(1.5, 2.0)
+    rel_r2 = 1 + ((t - t0) / tau) ** 2                                      # (range / CPA range)^2
+    env_db = -5 * k * np.log10(rel_r2)                                     # = -10*k*log10(r/d), r/d = sqrt(rel_r2)
+    lf_db = -rng.uniform(0, 6) * np.log10(rel_r2)[:, None] * np.clip(np.log10(150.0 / CENTRES), 0, None)[None, :]
+    out = template[None, :] * 10 ** ((env_db[:, None] + lf_db) / 10)
+    tilt = rng.uniform(-15.0, 12.0)
+    return out * 10 ** (tilt * np.log10(CENTRES / 1000.0) / 10)
+
+
 def build_reference(rng, ref, cfg, ambient_refs):
     """15 x 25 linear reference following the variant's placement and padding rules."""
-    if cfg["placement"] == "full":           # passage stretched over the whole window
+    if cfg["placement"] == "cpa":
+        out = cpa_passage(rng, ref)
+    elif cfg["placement"] == "full":           # passage stretched over the whole window
         r = stretch_time(ref, N_MIN / ref.shape[0])[:N_MIN]
         out = place_reference(rng, r, stretch=None, p_cut=cfg.get("p_cut", 0.5), tilt_range=cfg.get("tilt_range"))
     elif cfg["placement"] == "center":
@@ -121,6 +143,8 @@ VARIANTS = {
     "wide_tilt_amb": dict(scaling="share", prior="p60_unif", placement="random", ambient_pad=True, tilt_range=(-15.0, 12.0)),
     "wide_tilt_full": dict(scaling="share", prior="p47_unif", placement="full", ambient_pad=False, tilt_range=(-15.0, 12.0)),
     "stretch3":    dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, stretch=(1.0, 3.0), tilt_range=(-15.0, 12.0)),
+    "cpa":         dict(scaling="share", prior="p47_unif", placement="cpa", ambient_pad=False),
+    "cpa_p20":     dict(scaling="share", prior="p20_unif", placement="cpa", ambient_pad=False),
     "hf_extreme":  dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-20.0, -12.0)),
     "no_aug":      dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, stretch=None, p_cut=0.0),
 }

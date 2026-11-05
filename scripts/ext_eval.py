@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from zvn.data import DATA, load_references  # noqa: E402
+from zvn.data import DATA, load_container_refs, load_references  # noqa: E402
 from zvn.features import window_features  # noqa: E402
 from zvn.variants import VARIANTS, make_set_variant  # noqa: E402
 
@@ -19,13 +19,17 @@ SEED = 20261101
 N_PER_RECIPE = 60_000
 A = ["base", "prior_p20", "prior_p60", "ambient_pad"]; B = ["wide_tilt", "wide_tilt_p20", "wide_tilt_amb", "wide_tilt_full"]
 DIV = dict(bg_resp=0.5, swell=0.15, spike=0.15)
-CANDS_ALL = {  # name: (recipes, aug, cnn, shrink)
+CANDS_ALL = {  # name: (recipes, aug, cnn, shrink); names ending in "_cont" also train on container clips
     "m2m3_v2": ([A, B], {}, True, None),
     "m2m3_bg05_v1": ([A, B], dict(bg_resp=0.5), True, None),
     "m2_bg05_v1": ([A, B], dict(bg_resp=0.5), False, None),
     "m2_bg05_shr_v1": ([A, B], dict(bg_resp=0.5), False, (0.85, 0.05)),
     "diverse_shr_v1": ([A + ["stretch3"], B + ["stretch3"]], DIV, False, (0.90, 0.05)),
     "diverse_cnn_shr_v1": ([A + ["stretch3"], B + ["stretch3"]], DIV, True, (0.95, 0.05)),
+    "diverse_cpa": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, False, None),
+    "diverse_cpa_cnn": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, True, None),
+    "diverse_cpa_cont": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, False, None),
+    "diverse_cpa_cnn_cont": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, True, None),
 }
 import itertools, os
 CANDS = {k: v for k, v in CANDS_ALL.items() if k in os.environ.get("ONLY", ",".join(CANDS_ALL)).split(",")}
@@ -37,6 +41,10 @@ ext = {cf.name[4:-8]: np.load(cf).astype(np.float64) for cf in sorted((DATA / "c
 refs, rmeta = load_references(); amb, _ = load_references(DATA / "vtuad/tol_background.parquet")
 hulls = rmeta["hull_id"].unique(); val_hulls = set(rng.choice(hulls, size=len(hulls) // 4, replace=False))
 ref_tr = [r for r, h in zip(refs, rmeta["hull_id"]) if h not in val_hulls]; ref_val = [r for r, h in zip(refs, rmeta["hull_id"]) if h in val_hulls]
+crefs, cmeta = load_container_refs()
+cref_tr = [r for r, h in zip(crefs, cmeta["hull_id"]) if h not in val_hulls]; cref_val = [r for r, h in zip(crefs, cmeta["hull_id"]) if h in val_hulls]
+EVAL_REFS = os.environ.get("EVAL_REFS", "strict")      # strict | both: evaluation mixtures built from strict clips and/or containers
+print("contenedores:", len(crefs), "clips | entrenamiento", len(cref_tr), "| validación", len(cref_val), flush=True)
 
 # fixed evaluation sets (same for every candidate)
 import os
@@ -46,7 +54,8 @@ PRIORS_EVAL = os.environ.get("PRIORS", "base").split(",")
 for st, bg in ext.items():
     for pv in PRIORS_EVAL:
         tag = "" if pv == "base" else f"@{pv}"
-        X, Y = make_set_variant(ev_rng, bg, ref_val, 1000, VARIANTS[pv], amb[9:]); evals[f"mix__{st}{tag}"] = X; labels[f"mix__{st}{tag}"] = Y
+        pool = ref_val + (cref_val if EVAL_REFS == "both" else [])
+        X, Y = make_set_variant(ev_rng, bg, pool, 1000, VARIANTS[pv], amb[9:]); evals[f"mix__{st}{tag}"] = X; labels[f"mix__{st}{tag}"] = Y
     evals[f"pure__{st}"] = bg[ev_rng.choice(len(bg), min(300, len(bg)), replace=False)]
 
 rows = []
@@ -56,7 +65,8 @@ for name, (recipes, aug, cnn, shrink) in CANDS.items():
         per = N_PER_RECIPE // (len(sa) * len(vs)); Xs, Ys = [], []
         for bg in sa.values():
             for v in vs:
-                X, Y = make_set_variant(rng, bg, ref_tr, per, {**VARIANTS[v], **aug}, amb[:9]); Xs.append(X); Ys.append(Y)
+                pool = ref_tr + (cref_tr if name.endswith("_cont") else [])
+                X, Y = make_set_variant(rng, bg, pool, per, {**VARIANTS[v], **aug}, amb[:9]); Xs.append(X); Ys.append(Y)
         Xr = np.concatenate(Xs); Yr = np.concatenate(Ys); F, _ = window_features(Xr); pos = Yr > 0
         gb.append((lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(F, pos.astype(int)), 600),
                    lgb.train({**PARAMS, "objective": "regression"}, lgb.Dataset(F[pos], Yr[pos]), 600)))

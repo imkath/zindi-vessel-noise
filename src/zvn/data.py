@@ -56,3 +56,23 @@ def load_references(tol_file=DATA / "vtuad/tol_vessel.parquet", registry=DATA / 
         refs.append(g.sort_values("minute")[BAND_NAMES].to_numpy(np.float64))
         meta.append({"key": key, "hull_id": r["hull_id"].iloc[0], "label": r["label"].iloc[0]})
     return refs, pd.DataFrame(meta)
+
+
+def load_container_refs(cont_dir=DATA / "vtuad_cont", registry=DATA / "vtuad/registry_anonymized.csv"):
+    """VTUAD per-class container recordings (longer, archive-aligned view) as minute band power, with hull ids.
+    Members are named '<clip>.wav' and match registry paths './vessel/<clip>.wav'."""
+    import glob
+    frames = [pd.read_parquet(f) for f in sorted(glob.glob(str(cont_dir / "tol_cont_*.parquet")))]
+    if not frames:
+        return [], pd.DataFrame(columns=["key", "hull_id", "label"])
+    tol = pd.concat(frames, ignore_index=True)
+    reg = pd.read_csv(registry); reg["key"] = reg["path"].str.replace("./", "", regex=False)
+    tol["key"] = "vessel/" + tol["member"].str.split("/").str[-1]
+    refs, meta = [], []
+    for key, g in tol.groupby("key", sort=True):
+        r = reg.loc[reg["key"] == key]
+        if r.empty:
+            continue
+        refs.append(g.sort_values("minute")[BAND_NAMES].to_numpy(np.float64))
+        meta.append({"key": key, "hull_id": r["hull_id"].iloc[0], "label": r["label"].iloc[0], "view": "container"})
+    return refs, pd.DataFrame(meta)

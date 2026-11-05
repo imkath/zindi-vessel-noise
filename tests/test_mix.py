@@ -115,3 +115,18 @@ def test_loudness_swell_raises_levels_smoothly():
     out = loudness_swell(rng, bg)
     d = out[:, 0] - 80.0
     assert np.all(d >= 0) and np.allclose(out - bg, d[:, None])     # same rise in every band
+
+
+def test_cpa_passage_peaks_at_cpa_and_follows_spreading_loss():
+    from zvn.variants import cpa_passage
+    class FixedRng:
+        """Deterministic stand-in: t0 = 7, tau = 2 min, k = 2, no low-frequency loss, no tilt."""
+        def __init__(self): self.vals = iter([7.0, np.log(2.0), 2.0, 0.0, 0.0])
+        def uniform(self, *a): return next(self.vals)
+    ref = np.ones((3, 25))
+    out = cpa_passage(FixedRng(), ref)
+    lvl = 10 * np.log10(out[:, 10])
+    assert int(np.argmax(lvl)) == 7 and abs(lvl[7]) < 1e-9
+    # 4 minutes from CPA with tau = 2: r/d = sqrt(1 + 4) -> loss 10*2*log10(sqrt(5)) = 6.99 dB
+    assert abs(lvl[11] + 20 * np.log10(np.sqrt(5))) < 1e-9
+    assert np.allclose(lvl[3], lvl[11])                     # symmetric around the CPA
