@@ -85,3 +85,8 @@ def window_features(X, mask_gap=False):
     add(obs_min.sum(1), "n_obs")
     F = np.hstack(f).astype(np.float32)
     return F, names
+
+
+def abs_shape_mask(names):
+    """True for features that describe the absolute spectral shape of the window (site signature)."""
+    return np.array([n.startswith("med_b") or n in ("tilt_lo_hi", "slope_med") for n in names])

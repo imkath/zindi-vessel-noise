@@ -30,6 +30,10 @@ CANDS_ALL = {  # name: (recipes, aug, cnn, shrink); names ending in "_cont" also
     "diverse_cpa_cnn": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, True, None),
     "diverse_cpa_cont": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, False, None),
     "diverse_cpa_cnn_cont": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, True, None),
+    "cur": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, False, None),
+    "keep_sig": ([A + ["stretch3", "cpa", "cpa_p20"]], {}, False, None),
+    "no_bgresp": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], dict(swell=0.15, spike=0.15), False, None),
+    "high_p0": ([A + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"], B + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"]], DIV, False, None),
 }
 import itertools, os
 CANDS = {k: v for k, v in CANDS_ALL.items() if k in os.environ.get("ONLY", ",".join(CANDS_ALL)).split(",")}

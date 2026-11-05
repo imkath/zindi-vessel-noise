@@ -29,6 +29,8 @@ PRIORS = {
     "p20_unif": dict(p0=0.20, low=0.02, log=False),
     "p60_unif": dict(p0=0.60, low=0.02, log=False),
     "p15_logu": dict(p0=0.15, low=0.01, log=True),
+    "p70_u05": dict(p0=0.70, low=0.05, log=False),
+    "p80_u30": dict(p0=0.80, low=0.30, log=False),
 }
 def prior_moment(p, c=0.1):
     y = np.exp(np.linspace(np.log(p["low"]), np.log(p["high"]), 4001)) if p["log"] else np.linspace(p["low"], p["high"], 4001)
@@ -145,6 +147,9 @@ VARIANTS = {
     "stretch3":    dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, stretch=(1.0, 3.0), tilt_range=(-15.0, 12.0)),
     "cpa":         dict(scaling="share", prior="p47_unif", placement="cpa", ambient_pad=False),
     "cpa_p20":     dict(scaling="share", prior="p20_unif", placement="cpa", ambient_pad=False),
+    "prior_p70":   dict(scaling="share", prior="p70_u05", placement="random", ambient_pad=False),
+    "prior_p80":   dict(scaling="share", prior="p80_u30", placement="random", ambient_pad=False),
+    "cpa_p70":     dict(scaling="share", prior="p70_u05", placement="cpa", ambient_pad=False),
     "hf_extreme":  dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-20.0, -12.0)),
     "no_aug":      dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, stretch=None, p_cut=0.0),
 }

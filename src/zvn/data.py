@@ -76,3 +76,14 @@ def load_container_refs(cont_dir=DATA / "vtuad_cont", registry=DATA / "vtuad/reg
         refs.append(g.sort_values("minute")[BAND_NAMES].to_numpy(np.float64))
         meta.append({"key": key, "hull_id": r["hull_id"].iloc[0], "label": r["label"].iloc[0], "view": "container"})
     return refs, pd.DataFrame(meta)
+
+
+def is_calm(W, max_range_db=3.0, min_observed=10):
+    """Calm-background rule fixed on 05-nov (hypothesis 5): enough observed minutes and a broadband
+    per-minute range of at most `max_range_db`. W: (n, 15, 25) dB."""
+    with np.errstate(all="ignore"):
+        bb = 10 * np.log10(np.nansum(10 ** (W / 10), 2))
+        bb[np.isnan(W).all(2)] = np.nan
+        obs = (~np.isnan(bb)).sum(1)
+        rng = np.nanmax(np.where(np.isnan(bb), -np.inf, bb), 1) - np.nanmin(np.where(np.isnan(bb), np.inf, bb), 1)
+    return (obs >= min_observed) & (rng <= max_range_db)
