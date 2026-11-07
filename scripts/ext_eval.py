@@ -11,9 +11,9 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from zvn.data import DATA, load_container_refs, load_references  # noqa: E402
+from zvn.data import DATA, load_container_refs, load_references, load_segment_refs  # noqa: E402
 from zvn.features import window_features  # noqa: E402
-from zvn.variants import VARIANTS, make_set_variant  # noqa: E402
+from zvn.variants import VARIANTS, get_variant, make_set_variant  # noqa: E402
 
 SEED = 20261101
 N_PER_RECIPE = 60_000
@@ -33,6 +33,8 @@ CANDS_ALL = {  # name: (recipes, aug, cnn, shrink); names ending in "_cont" also
     "cur": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, False, None),
     "keep_sig": ([A + ["stretch3", "cpa", "cpa_p20"]], {}, False, None),
     "no_bgresp": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], dict(swell=0.15, spike=0.15), False, None),
+    "cur_seg": ([[v + "@seg" if VARIANTS[v]["placement"] == "random" else v for v in A + ["stretch3", "cpa", "cpa_p20"]],
+                 [v + "@seg" if VARIANTS[v]["placement"] == "random" else v for v in B + ["stretch3", "cpa", "cpa_p20"]]], DIV, False, None),
     "high_p0": ([A + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"], B + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"]], DIV, False, None),
 }
 import itertools, os
@@ -47,6 +49,11 @@ hulls = rmeta["hull_id"].unique(); val_hulls = set(rng.choice(hulls, size=len(hu
 ref_tr = [r for r, h in zip(refs, rmeta["hull_id"]) if h not in val_hulls]; ref_val = [r for r, h in zip(refs, rmeta["hull_id"]) if h in val_hulls]
 crefs, cmeta = load_container_refs()
 cref_tr = [r for r, h in zip(crefs, cmeta["hull_id"]) if h not in val_hulls]; cref_val = [r for r, h in zip(crefs, cmeta["hull_id"]) if h in val_hulls]
+SEG = bool(os.environ.get("SEG"))                       # also evaluate on mixtures built at 2 s resolution
+if SEG:
+    srefs, smeta = load_segment_refs()
+    sref_tr = type(srefs)(r for r, h in zip(srefs, smeta["hull_id"]) if h not in val_hulls)
+    sref_val = type(srefs)(r for r, h in zip(srefs, smeta["hull_id"]) if h in val_hulls)
 EVAL_REFS = os.environ.get("EVAL_REFS", "strict")      # strict | both: evaluation mixtures built from strict clips and/or containers
 print("contenedores:", len(crefs), "clips | entrenamiento", len(cref_tr), "| validación", len(cref_val), flush=True)
 
@@ -60,6 +67,8 @@ for st, bg in ext.items():
         tag = "" if pv == "base" else f"@{pv}"
         pool = ref_val + (cref_val if EVAL_REFS == "both" else [])
         X, Y = make_set_variant(ev_rng, bg, pool, 1000, VARIANTS[pv], amb[9:]); evals[f"mix__{st}{tag}"] = X; labels[f"mix__{st}{tag}"] = Y
+        if SEG:
+            X, Y = make_set_variant(ev_rng, bg, sref_val, 1000, get_variant(pv + "@seg"), amb[9:]); evals[f"mix__{st}{tag}@seg"] = X; labels[f"mix__{st}{tag}@seg"] = Y
     evals[f"pure__{st}"] = bg[ev_rng.choice(len(bg), min(300, len(bg)), replace=False)]
 
 rows = []
@@ -69,8 +78,8 @@ for name, (recipes, aug, cnn, shrink) in CANDS.items():
         per = N_PER_RECIPE // (len(sa) * len(vs)); Xs, Ys = [], []
         for bg in sa.values():
             for v in vs:
-                pool = ref_tr + (cref_tr if name.endswith("_cont") else [])
-                X, Y = make_set_variant(rng, bg, pool, per, {**VARIANTS[v], **aug}, amb[:9]); Xs.append(X); Ys.append(Y)
+                pool = sref_tr if "seg" in name else ref_tr + (cref_tr if name.endswith("_cont") else [])
+                X, Y = make_set_variant(rng, bg, pool, per, {**get_variant(v), **aug}, amb[:9]); Xs.append(X); Ys.append(Y)
         Xr = np.concatenate(Xs); Yr = np.concatenate(Ys); F, _ = window_features(Xr); pos = Yr > 0
         gb.append((lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(F, pos.astype(int)), 600),
                    lgb.train({**PARAMS, "objective": "regression"}, lgb.Dataset(F[pos], Yr[pos]), 600)))
@@ -89,7 +98,8 @@ for name, (recipes, aug, cnn, shrink) in CANDS.items():
             errs = []
             for st in ext:
               for pv in PRIORS_EVAL:
-                tag = "" if pv == "base" else f"@{pv}"
+               for sfx in (["", "@seg"] if SEG else [""]):
+                tag = ("" if pv == "base" else f"@{pv}") + sfx
                 y = np.concatenate([labels[f"mix__{st}{tag}"], np.zeros(len(evals[f"pure__{st}"]))])
                 p = a * np.concatenate([P[f"mix__{st}{tag}"], P[f"pure__{st}"]]) + (1 - a) * c
                 errs.append(np.sqrt(np.mean((p - y) ** 2)))

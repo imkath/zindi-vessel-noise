@@ -17,9 +17,9 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from zvn.data import DATA, is_calm, load_references  # noqa: E402
+from zvn.data import DATA, is_calm, load_references, load_segment_refs  # noqa: E402
 from zvn.features import abs_shape_mask, window_features  # noqa: E402
-from zvn.variants import VARIANTS, make_set_variant  # noqa: E402
+from zvn.variants import get_variant, VARIANTS, make_set_variant  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--name", required=True)
@@ -34,6 +34,7 @@ ap.add_argument("--cnn-epochs", type=int, default=10)
 ap.add_argument("--shrink", default="", help="a,c: final share = a*share + (1-a)*c, calibrated on own validation (robust_eval.py)")
 ap.add_argument("--ext-bg", action="store_true", help="also train on declared external backgrounds in data/cache_ext (NOAA SoundCoop HMD)")
 ap.add_argument("--aug", default="", help="extra background augmentations, e.g. swell=0.15,spike=0.15")
+ap.add_argument("--seg-refs", action="store_true", help="2 s VTUAD references (data/vtuad/seg_vessel.npz); needed for variants ending in @seg")
 ap.add_argument("--calm-train", action="store_true", help="train only on calm background windows (zvn.data.is_calm; sites with >= 100 calm windows)")
 ap.add_argument("--drop-abs-shape", action="store_true", help="drop absolute spectral-shape features (zvn.features.abs_shape_mask)")
 ap.add_argument("--bg-resp", type=float, default=0.0, help="probability of the unknown-station background response augmentation")
@@ -69,7 +70,7 @@ if args.ext_bg:
 if args.calm_train:
     site_bgs = {k: v[is_calm(v)] for k, v in site_bgs.items() if is_calm(v).sum() >= 100}
     print("fondos tranquilos:", {k[:-8]: len(v) for k, v in site_bgs.items()}, flush=True)
-refs, _ = load_references()
+refs = load_segment_refs()[0] if args.seg_refs else load_references()[0]
 amb, _ = load_references(DATA / "vtuad/tol_background.parquet")
 _, FEAT_NAMES = window_features(np.full((1, 15, 25), 70.0))
 KEEP = ~abs_shape_mask(FEAT_NAMES) if args.drop_abs_shape else np.ones(len(FEAT_NAMES), bool)
@@ -81,7 +82,7 @@ for variants in recipes:
     Xs, Ys = [], []
     for bg in site_bgs.values():
         for v in variants:
-            X, Y = make_set_variant(rng, bg, refs, per, {**VARIANTS[v], "bg_resp": args.bg_resp, **AUG}, amb); Xs.append(X); Ys.append(Y)
+            X, Y = make_set_variant(rng, bg, refs, per, {**get_variant(v), "bg_resp": args.bg_resp, **AUG}, amb); Xs.append(X); Ys.append(Y)
     Xr = np.concatenate(Xs); Ftr, names = window_features(Xr); Ftr = Ftr[:, KEEP]; names = [n for n, k in zip(names, KEEP) if k]; Ytr = np.concatenate(Ys); n_rows += len(Ytr)
     if cnn_seeds:
         X_cnn.append(Xr.astype(np.float32)); Y_cnn.append(Ytr)
@@ -133,7 +134,7 @@ assert sub.shape[0] == 1500 and sub.notna().all().all() and sub.ID.is_unique
 assert sub[["share_added_vessel", "score_added_vessel"]].apply(lambda c: c.between(0, 1).all()).all()
 sub.to_csv(out / f"{args.name}.csv", index=False)
 t_total = time.time() - t0
-meta = dict(calm_train=bool(args.calm_train), drop_abs_shape=bool(args.drop_abs_shape), ext_bg=bool(args.ext_bg), n_background_sources=len(site_bgs), aug=AUG, shrink=args.shrink, bg_resp=args.bg_resp, name=args.name, total_wall_seconds=round(t_total, 1), cnn_device=os.environ.get("ZVN_DEVICE", "cpu"), head=args.head, cnn_seeds=cnn_seeds, cnn_epochs=args.cnn_epochs, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
+meta = dict(seg_refs=bool(args.seg_refs), calm_train=bool(args.calm_train), drop_abs_shape=bool(args.drop_abs_shape), ext_bg=bool(args.ext_bg), n_background_sources=len(site_bgs), aug=AUG, shrink=args.shrink, bg_resp=args.bg_resp, name=args.name, total_wall_seconds=round(t_total, 1), cnn_device=os.environ.get("ZVN_DEVICE", "cpu"), head=args.head, cnn_seeds=cnn_seeds, cnn_epochs=args.cnn_epochs, seed=args.seed, n_train=n_rows, recipes=recipes, rounds=args.rounds,
             gbdt_train_seconds=round(t_train, 1), gbdt_inference_seconds=round(t_inf, 2), machine=platform.platform(),
             )
 (out / f"{args.name}.json").write_text(json.dumps(meta, indent=1))

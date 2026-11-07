@@ -8,7 +8,7 @@ variants and judged by their worst case on variants they never saw.
 import numpy as np
 
 from zvn.bioaug import augment_artifacts, augment_background, loudness_swell, station_response
-from zvn.mix import N_MIN, mix, place_reference, stretch_time
+from zvn.mix import N_MIN, mix, place_reference, place_segments, segments_to_minutes, stretch_time
 from zvn.tol import CENTRES
 
 
@@ -80,9 +80,28 @@ def cpa_passage(rng, ref):
     return out * 10 ** (tilt * np.log10(CENTRES / 1000.0) / 10)
 
 
-def build_reference(rng, ref, cfg, ambient_refs):
-    """15 x 25 linear reference following the variant's placement and padding rules."""
-    if cfg["placement"] == "cpa":
+def get_variant(name):
+    """VARIANTS lookup; a trailing "@seg" switches random placement to 2 s resolution (place_segments)."""
+    if name.endswith("@seg"):
+        cfg = dict(VARIANTS[name[:-4]])
+        assert cfg["placement"] == "random", f"@seg only replaces random placement, not {cfg['placement']}"
+        return {**cfg, "placement": "seg"}
+    return VARIANTS[name]
+
+
+def build_reference(rng, ref, cfg, ambient_refs, seg_res=False):
+    """15 x 25 linear reference following the variant's placement and padding rules.
+
+    With seg_res the reference is a (2 s segments x 25) array; placements other than "seg" use its minute means."""
+    if cfg["placement"] == "seg":
+        assert seg_res, "placement 'seg' needs 2 s segment references"
+        out = place_segments(rng, ref, stretch=cfg.get("stretch", (0.6, 1.6)), p_cut=cfg.get("p_cut", 0.5), tilt_range=cfg.get("tilt_range"))
+        ref = None
+    elif seg_res:
+        ref = segments_to_minutes(ref)
+    if cfg["placement"] == "seg":
+        pass
+    elif cfg["placement"] == "cpa":
         out = cpa_passage(rng, ref)
     elif cfg["placement"] == "full":           # passage stretched over the whole window
         r = stretch_time(ref, N_MIN / ref.shape[0])[:N_MIN]
@@ -116,7 +135,7 @@ def make_set_variant(rng, bgs, refs, n, cfg, ambient_refs=None):
             b = loudness_swell(rng, b, cfg.get("swell_db", 10.0))
         if cfg.get("spike"):
             b = augment_artifacts(rng, b, cfg["spike"])
-        r = build_reference(rng, refs[rng.integers(len(refs))], cfg, ambient_refs)
+        r = build_reference(rng, refs[rng.integers(len(refs))], cfg, ambient_refs, seg_res=getattr(refs, "seg_res", False))
         if cfg["scaling"] == "snr":           # absolute ratio of reference to background energy
             if rng.random() < cfg.get("p0", 0.4):
                 X[i], Y[i] = b.copy(), 0.0; continue

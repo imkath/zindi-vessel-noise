@@ -87,3 +87,23 @@ def is_calm(W, max_range_db=3.0, min_observed=10):
         obs = (~np.isnan(bb)).sum(1)
         rng = np.nanmax(np.where(np.isnan(bb), -np.inf, bb), 1) - np.nanmin(np.where(np.isnan(bb), np.inf, bb), 1)
     return (obs >= min_observed) & (rng <= max_range_db)
+
+
+class SegRefs(list):
+    """List of (2 s segments x 25) linear references; make_set_variant reads `seg_res` to place them."""
+    seg_res = True
+
+
+def load_segment_refs(seg_file=DATA / "vtuad/seg_vessel.npz", registry=DATA / "vtuad/registry_anonymized.csv"):
+    """VTUAD strict clips at 2 s resolution (scripts/vtuad_to_seg.py) with hull ids, same keys as load_references."""
+    z = np.load(seg_file)
+    reg = pd.read_csv(registry)
+    reg["key"] = reg["path"].str.replace("./", "", regex=False)
+    refs, meta = SegRefs(), []
+    for key in sorted(z.files):
+        r = reg.loc[reg["key"] == key]
+        if r.empty:
+            continue
+        refs.append(z[key].astype(np.float64))
+        meta.append({"key": key, "hull_id": r["hull_id"].iloc[0], "label": r["label"].iloc[0]})
+    return refs, pd.DataFrame(meta)

@@ -74,3 +74,36 @@ def make_set(rng, bgs, refs, n, p0=0.47, low=0.02, high=0.7, max_tilt_db=6.0):
         y = sample_target(rng, p0, low, high)
         X[i], Y[i] = mix(b, place_reference(rng, refs[j], max_tilt_db), y)
     return X, Y, src
+
+
+SEG_PER_MIN = 30
+
+
+def segments_to_minutes(seg):
+    """(segments x 25) 2 s band power -> complete-minute means, as in the reference conversion."""
+    m = seg.shape[0] // SEG_PER_MIN
+    return seg[: m * SEG_PER_MIN].reshape(m, SEG_PER_MIN, seg.shape[1]).mean(axis=1)
+
+
+def place_segments(rng, seg, max_tilt_db=6.0, stretch=(0.6, 1.6), p_cut=0.5, cut_hz=(30.0, 150.0), tilt_range=None,
+                   min_inside=SEG_PER_MIN):
+    """Place a passage at 2 s resolution inside the 15-minute window, then average to minutes.
+
+    The time trajectory varies below the minute: stretch and offset act on 2 s segments, the passage
+    may be cut by either window edge (at least `min_inside` segments stay inside), so edge minutes
+    hold only part of a minute of passage energy. Relative channel as in place_reference.
+    """
+    if stretch is not None:
+        seg = stretch_time(seg, np.exp(rng.uniform(np.log(stretch[0]), np.log(stretch[1]))))
+    L, W = seg.shape[0], N_MIN * SEG_PER_MIN
+    keep = min(min_inside, L)
+    start = int(rng.integers(-(L - keep), W - keep + 1))
+    out = np.zeros((W, seg.shape[1]))
+    a, b = max(0, start), min(W, start + L)
+    out[a:b] = seg[a - start: b - start]
+    minutes = out.reshape(N_MIN, SEG_PER_MIN, seg.shape[1]).mean(axis=1)
+    lo, hi = tilt_range if tilt_range is not None else (-max_tilt_db, max_tilt_db)
+    gain_f = 10 ** (rng.uniform(lo, hi) * np.log10(CENTRES / 1000.0) / 10)
+    if rng.random() < p_cut:
+        gain_f = gain_f * low_cut(rng.uniform(*cut_hz))
+    return minutes * gain_f
