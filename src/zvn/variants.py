@@ -8,7 +8,7 @@ variants and judged by their worst case on variants they never saw.
 import numpy as np
 
 from zvn.bioaug import augment_artifacts, augment_background, loudness_swell, station_response
-from zvn.mix import N_MIN, mix, place_reference, place_segments, segments_to_minutes, stretch_time
+from zvn.mix import N_MIN, mix, mix_bg_relative, place_reference, place_segments, segments_to_minutes, stretch_time
 from zvn.tol import CENTRES
 
 
@@ -143,6 +143,10 @@ def make_set_variant(rng, bgs, refs, n, cfg, ambient_refs=None):
             snr = 10 ** (rng.uniform(*cfg.get("snr_db", (-20.0, 5.0))) / 10)
             y = snr * B[obs].sum() / (snr * B[obs].sum() + B[obs].sum())  # share implied by the SNR
             X[i], Y[i] = mix(b, r, y)
+        elif cfg["scaling"] == "bgrel":       # vessel level relative to the window's typical background, share follows
+            if rng.random() < cfg["p0"]:
+                X[i], Y[i] = b.copy(), 0.0; continue
+            X[i], Y[i] = mix_bg_relative(b, r, 10 ** (rng.uniform(*cfg["snr_db"]) / 10))
         else:
             X[i], Y[i] = mix(b, r, sample_prior(rng, cfg["prior"]))
     return X, Y
@@ -156,6 +160,10 @@ VARIANTS = {
     "ambient_pad": dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=True),
     "full_window": dict(scaling="share", prior="p47_unif", placement="full", ambient_pad=False),
     "centered":    dict(scaling="share", prior="p47_unif", placement="center", ambient_pad=False),
+    # vessel level relative to the window's typical background (share follows); SNR range set on training
+    # backgrounds so that E[(y - 0.1)^2] ~= 0.0606, the benchmark constraint (07-nov)
+    "bgrel":       dict(scaling="bgrel", p0=0.47, snr_db=(-20.0, 11.5), placement="random", ambient_pad=False),
+    "wide_tilt_bgrel": dict(scaling="bgrel", p0=0.47, snr_db=(-20.0, 11.5), placement="random", ambient_pad=False, tilt_range=(-15.0, 12.0)),
     "snr_scaling": dict(scaling="snr", p0=0.4, snr_db=(-20.0, 5.0), placement="random", ambient_pad=False),
     "tilt_strong": dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-12.0, 12.0)),
     "hf_down":     dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-15.0, -8.0)),

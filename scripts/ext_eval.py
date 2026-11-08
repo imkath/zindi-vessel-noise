@@ -12,7 +12,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from zvn.data import DATA, load_container_refs, load_references, load_segment_refs  # noqa: E402
-from zvn.features import window_features  # noqa: E402
+from zvn.features import abs_shape_mask, window_features  # noqa: E402
 from zvn.variants import VARIANTS, get_variant, make_set_variant  # noqa: E402
 
 SEED = 20261101
@@ -35,6 +35,9 @@ CANDS_ALL = {  # name: (recipes, aug, cnn, shrink); names ending in "_cont" also
     "no_bgresp": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], dict(swell=0.15, spike=0.15), False, None),
     "cur_seg": ([[v + "@seg" if VARIANTS[v]["placement"] == "random" else v for v in A + ["stretch3", "cpa", "cpa_p20"]],
                  [v + "@seg" if VARIANTS[v]["placement"] == "random" else v for v in B + ["stretch3", "cpa", "cpa_p20"]]], DIV, False, None),
+    "cur_direct": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, False, None),
+    "cur_rel": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, False, None),
+    "cur_bgrel": ([A + ["stretch3", "cpa", "cpa_p20", "bgrel"], B + ["stretch3", "cpa", "cpa_p20", "wide_tilt_bgrel"]], DIV, False, None),
     "high_p0": ([A + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"], B + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"]], DIV, False, None),
 }
 import itertools, os
@@ -71,20 +74,26 @@ for st, bg in ext.items():
             X, Y = make_set_variant(ev_rng, bg, sref_val, 1000, get_variant(pv + "@seg"), amb[9:]); evals[f"mix__{st}{tag}@seg"] = X; labels[f"mix__{st}{tag}@seg"] = Y
     evals[f"pure__{st}"] = bg[ev_rng.choice(len(bg), min(300, len(bg)), replace=False)]
 
+_, FEAT_NAMES = window_features(np.full((1, 15, 25), 70.0))
 rows = []
 for name, (recipes, aug, cnn, shrink) in CANDS.items():
     gb, Xc, Yc = [], [], []
+    keep = ~abs_shape_mask(FEAT_NAMES) if name.endswith("_rel") else np.ones(len(FEAT_NAMES), bool)
+    feats = lambda X, keep=keep: window_features(X)[0][:, keep]
     for vs in recipes:
         per = N_PER_RECIPE // (len(sa) * len(vs)); Xs, Ys = [], []
         for bg in sa.values():
             for v in vs:
                 pool = sref_tr if "seg" in name else ref_tr + (cref_tr if name.endswith("_cont") else [])
                 X, Y = make_set_variant(rng, bg, pool, per, {**get_variant(v), **aug}, amb[:9]); Xs.append(X); Ys.append(Y)
-        Xr = np.concatenate(Xs); Yr = np.concatenate(Ys); F, _ = window_features(Xr); pos = Yr > 0
-        gb.append((lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(F, pos.astype(int)), 600),
-                   lgb.train({**PARAMS, "objective": "regression"}, lgb.Dataset(F[pos], Yr[pos]), 600)))
+        Xr = np.concatenate(Xs); Yr = np.concatenate(Ys); F = feats(Xr); pos = Yr > 0
+        if name.endswith("_direct"):     # one regressor on y directly, no hurdle
+            gb.append((None, lgb.train({**PARAMS, "objective": "regression"}, lgb.Dataset(F, Yr), 600)))
+        else:
+            gb.append((lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(F, pos.astype(int)), 600),
+                       lgb.train({**PARAMS, "objective": "regression"}, lgb.Dataset(F[pos], Yr[pos]), 600)))
         Xc.append(Xr.astype(np.float32)); Yc.append(Yr)
-    P = {k: np.clip(np.mean([c.predict(F) * np.clip(r.predict(F), 0, 1) for c, r in gb for F in [window_features(X)[0]]], axis=0), 0, 1) for k, X in evals.items()}
+    P = {k: np.clip(np.mean([(1.0 if c is None else c.predict(F)) * np.clip(r.predict(F), 0, 1) for c, r in gb for F in [feats(X)]], axis=0), 0, 1) for k, X in evals.items()}
     if cnn:
         tmp = DATA / "cache" / "ext_cnn"; tmp.mkdir(exist_ok=True)
         np.savez(tmp / "in.npz", Xtr=np.concatenate(Xc), Ytr=np.concatenate(Yc), **{"E_" + k: v.astype(np.float32) for k, v in evals.items()})

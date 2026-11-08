@@ -107,3 +107,18 @@ def place_segments(rng, seg, max_tilt_db=6.0, stretch=(0.6, 1.6), p_cut=0.5, cut
     if rng.random() < p_cut:
         gain_f = gain_f * low_cut(rng.uniform(*cut_hz))
     return minutes * gain_f
+
+
+def mix_bg_relative(bg_db, ref_lin, snr, eps=1e-30):
+    """Scale ref to `snr` times the window's typical background energy (per-band median over minutes,
+    robust to transients), then add it; the share is whatever results. Returns (mixture dB, share)."""
+    B = 10 ** (bg_db / 10)
+    obs = np.isfinite(B)
+    typ = np.nanmedian(np.where(obs, B, np.nan), axis=0)                 # per band
+    btyp = (np.where(obs, typ[None, :], 0.0)).sum()
+    sr = ref_lin[obs].sum()
+    if snr <= 0 or sr <= eps or not np.isfinite(btyp):
+        return bg_db.copy(), 0.0
+    g = snr * btyp / sr
+    M = np.where(obs, B + g * ref_lin, np.nan)
+    return 10 * np.log10(M), float((g * ref_lin[obs]).sum() / M[obs].sum())
