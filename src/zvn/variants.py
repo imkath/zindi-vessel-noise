@@ -103,6 +103,11 @@ def build_reference(rng, ref, cfg, ambient_refs, seg_res=False):
         pass
     elif cfg["placement"] == "cpa":
         out = cpa_passage(rng, ref)
+    elif cfg["placement"] == "tile":           # clip repeated cyclically: fills the window, keeps its real minute-to-minute variation
+        k = ref.shape[0]; r = ref[(rng.integers(k) + np.arange(N_MIN)) % k]
+        out = place_reference(rng, r, stretch=None, p_cut=cfg.get("p_cut", 0.5), tilt_range=cfg.get("tilt_range"))
+    elif cfg["placement"] == "flat":           # clip mean spectrum held constant over the whole window
+        out = place_reference(rng, np.tile(ref.mean(axis=0), (N_MIN, 1)), stretch=None, p_cut=cfg.get("p_cut", 0.5), tilt_range=cfg.get("tilt_range"))
     elif cfg["placement"] == "full":           # passage stretched over the whole window
         r = stretch_time(ref, N_MIN / ref.shape[0])[:N_MIN]
         out = place_reference(rng, r, stretch=None, p_cut=cfg.get("p_cut", 0.5), tilt_range=cfg.get("tilt_range"))
@@ -159,6 +164,11 @@ VARIANTS = {
     "prior_logu":  dict(scaling="share", prior="p15_logu", placement="random", ambient_pad=False),
     "ambient_pad": dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=True),
     "full_window": dict(scaling="share", prior="p47_unif", placement="full", ambient_pad=False),
+    "tile":        dict(scaling="share", prior="p47_unif", placement="tile", ambient_pad=False),
+    "flat":        dict(scaling="share", prior="p47_unif", placement="flat", ambient_pad=False),
+    "wide_tilt_tile": dict(scaling="share", prior="p47_unif", placement="tile", ambient_pad=False, tilt_range=(-15.0, 12.0)),
+    "wide_tilt_flat": dict(scaling="share", prior="p47_unif", placement="flat", ambient_pad=False, tilt_range=(-15.0, 12.0)),
+    "tile_bgrel":  dict(scaling="bgrel", p0=0.47, snr_db=(-20.0, 11.5), placement="tile", ambient_pad=False, tilt_range=(-15.0, 12.0)),
     "centered":    dict(scaling="share", prior="p47_unif", placement="center", ambient_pad=False),
     # vessel level relative to the window's typical background (share follows); SNR range set on training
     # backgrounds so that E[(y - 0.1)^2] ~= 0.0606, the benchmark constraint (07-nov)

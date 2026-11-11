@@ -38,6 +38,8 @@ CANDS_ALL = {  # name: (recipes, aug, cnn, shrink); names ending in "_cont" also
     "cur_direct": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, False, None),
     "cur_rel": ([A + ["stretch3", "cpa", "cpa_p20"], B + ["stretch3", "cpa", "cpa_p20"]], DIV, False, None),
     "cur_bgrel": ([A + ["stretch3", "cpa", "cpa_p20", "bgrel"], B + ["stretch3", "cpa", "cpa_p20", "wide_tilt_bgrel"]], DIV, False, None),
+    "cur_bgrel_direct": ([A + ["stretch3", "cpa", "cpa_p20", "bgrel"], B + ["stretch3", "cpa", "cpa_p20", "wide_tilt_bgrel"]], DIV, False, None),
+    "cur_bgrel_rel": ([A + ["stretch3", "cpa", "cpa_p20", "bgrel"], B + ["stretch3", "cpa", "cpa_p20", "wide_tilt_bgrel"]], DIV, False, None),
     "high_p0": ([A + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"], B + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"]], DIV, False, None),
 }
 import itertools, os
