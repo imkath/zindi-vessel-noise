@@ -80,8 +80,17 @@ def cpa_passage(rng, ref):
     return out * 10 ** (tilt * np.log10(CENTRES / 1000.0) / 10)
 
 
+# upper SNR bound (dB) per zero fraction so that E[(y - 0.1)^2] ~= 0.0606 on training backgrounds (11-nov)
+BG_SNR_HI = {0.20: 8.0, 0.47: 11.5, 0.60: 14.0}
+
+
 def get_variant(name):
     """VARIANTS lookup; a trailing "@seg" switches random placement to 2 s resolution (place_segments)."""
+    if name.endswith("@bg"):   # same placement and channel, energy set relative to the typical background (dB-uniform)
+        cfg = dict(VARIANTS[name[:-3]])
+        assert cfg["scaling"] == "share", f"@bg replaces share scaling, not {cfg['scaling']}"
+        p0 = PRIORS[cfg.pop("prior")]["p0"]
+        return {**cfg, "scaling": "bgrel", "p0": p0, "snr_db": (-20.0, BG_SNR_HI[p0])}
     if name.endswith("@seg"):
         cfg = dict(VARIANTS[name[:-4]])
         assert cfg["placement"] == "random", f"@seg only replaces random placement, not {cfg['placement']}"
@@ -128,7 +137,19 @@ def build_reference(rng, ref, cfg, ambient_refs, seg_res=False):
     return out
 
 
+def null_reference(rng, cfg, ambient_refs):
+    """Non-vessel addition (hypothesis 9): a VTUAD ambient recording treated like a passage reference.
+    Half the time the whole recording (it then fills the window), half a 2-10 minute excerpt."""
+    a = ambient_refs[rng.integers(len(ambient_refs))]
+    if rng.random() < 0.5:
+        k = int(rng.integers(2, 11)); s0 = int(rng.integers(0, max(1, a.shape[0] - k + 1))); a = a[s0: s0 + k]
+    return build_reference(rng, a, {**cfg, "ambient_pad": False}, None)
+
+
 def make_set_variant(rng, bgs, refs, n, cfg, ambient_refs=None):
+    """cfg["null_add"]: probability that a zero-target window carries a non-vessel ONC addition (same energy
+    rule as a passage, target stays 0), so the target distribution is unchanged."""
+    null = cfg.get("null_add", 0.0) if ambient_refs else 0.0
     X = np.empty((n, N_MIN, bgs.shape[2])); Y = np.empty(n)
     for i in range(n):
         b = bgs[rng.integers(len(bgs))]
@@ -150,10 +171,21 @@ def make_set_variant(rng, bgs, refs, n, cfg, ambient_refs=None):
             X[i], Y[i] = mix(b, r, y)
         elif cfg["scaling"] == "bgrel":       # vessel level relative to the window's typical background, share follows
             if rng.random() < cfg["p0"]:
-                X[i], Y[i] = b.copy(), 0.0; continue
+                if null and rng.random() < null:      # zero-target window carrying a non-vessel ONC addition
+                    X[i] = mix_bg_relative(b, null_reference(rng, cfg, ambient_refs), 10 ** (rng.uniform(*cfg["snr_db"]) / 10))[0]; Y[i] = 0.0
+                else:
+                    X[i], Y[i] = b.copy(), 0.0
+                continue
             X[i], Y[i] = mix_bg_relative(b, r, 10 ** (rng.uniform(*cfg["snr_db"]) / 10))
         else:
-            X[i], Y[i] = mix(b, r, sample_prior(rng, cfg["prior"]))
+            y = sample_prior(rng, cfg["prior"])
+            if y == 0 and null and rng.random() < null:
+                ys = 0.0
+                while ys == 0:
+                    ys = sample_prior(rng, cfg["prior"])
+                X[i] = mix(b, null_reference(rng, cfg, ambient_refs), ys)[0]; Y[i] = 0.0
+            else:
+                X[i], Y[i] = mix(b, r, y)
     return X, Y
 
 

@@ -31,7 +31,16 @@ RECIPES = {
     "fill": [["tile", "flat", "full_window", "ambient_pad", "tile_bgrel", "cpa", "base", "prior_p20"],
              ["wide_tilt_tile", "wide_tilt_flat", "wide_tilt_full", "wide_tilt_amb", "tile_bgrel", "cpa_p20", "wide_tilt", "stretch3"]],
 }
+RECIPES["curnull"] = [A, B]
+EXTRA = {"curnull": dict(null_add=0.5)}                                  # training-only cfg additions per recipe
 FAMS = ["base", "cpa", "bgrel", "ambient_pad", "full_window", "tile", "flat", "tile_bgrel"]
+if os.environ.get("NULL_EVAL"):                                          # hypothesis 9: half of the zero windows carry an ambient addition
+    FAMS = ["base", "base+null", "cpa", "cpa+null", "bgrel", "bgrel+null", "tile", "tile+null"]
+
+
+def fam_cfg(fam):
+    return {**get_variant(fam[:-5]), "null_add": 0.5} if fam.endswith("+null") else get_variant(fam)
+
 PARAMS = dict(learning_rate=0.05, num_leaves=63, min_data_in_leaf=100, feature_fraction=0.8, bagging_fraction=0.8,
               bagging_freq=1, lambda_l2=1.0, verbose=-1, seed=SEED, deterministic=True, force_row_wise=True, num_threads=4)
 
@@ -63,7 +72,7 @@ for grp, pools in (("sa", sa_te), ("ext", ext)):
     for fam in FAMS:
         Xs, Ys = [], []
         for bg in pools.values():
-            X, Y = make_set_variant(ev, bg, ref_val, 400, get_variant(fam), amb[9:]); Xs.append(X); Ys.append(Y)
+            X, Y = make_set_variant(ev, bg, ref_val, 400, fam_cfg(fam), amb[9:]); Xs.append(X); Ys.append(Y)
         evals[(grp, fam)] = (np.concatenate(Xs), np.concatenate(Ys))
 
 def fit(name, bgs):
@@ -72,7 +81,7 @@ def fit(name, bgs):
         per = N // (len(bgs) * len(vs)); Xs, Ys = [], []
         for bg in bgs.values():
             for v in vs:
-                X, Y = make_set_variant(rng, bg, ref_tr, per, {**get_variant(v), **DIV}, amb[:9]); Xs.append(X); Ys.append(Y)
+                X, Y = make_set_variant(rng, bg, ref_tr, per, {**get_variant(v), **DIV, **EXTRA.get(name, {})}, amb[:9]); Xs.append(X); Ys.append(Y)
         F = window_features(np.concatenate(Xs))[0]; Y = np.concatenate(Ys)
         clfs.append(lgb.train({**PARAMS, "objective": "binary"}, lgb.Dataset(F, (Y > 0).astype(int)), 600))
         regs.append(lgb.train({**PARAMS, "objective": "regression"}, lgb.Dataset(F, Y), 600))
@@ -94,7 +103,7 @@ if os.environ.get("LOSO"):   # leave-one-external-station-out: train on SA + 4 e
         for st in ext:
             clfs, regs = fit(name, {**sa_tr, **{k: v for k, v in ext.items() if k != st}})
             for fam in FAMS:
-                X, Y = make_set_variant(np.random.default_rng(11), ext[st], ref_val, 500, get_variant(fam), amb[9:])
+                X, Y = make_set_variant(np.random.default_rng(11), ext[st], ref_val, 500, fam_cfg(fam), amb[9:])
                 F = window_features(X)[0]
                 P[fam].append((np.mean([m.predict(F) for m in clfs], axis=0), np.clip(np.mean([m.predict(F) for m in regs], axis=0), 0, 1))); YY[fam].append(Y)
             print("fold", name, st, flush=True)
