@@ -41,6 +41,8 @@ CANDS_ALL = {  # name: (recipes, aug, cnn, shrink); names ending in "_cont" also
     "cur_bgrel_direct": ([A + ["stretch3", "cpa", "cpa_p20", "bgrel"], B + ["stretch3", "cpa", "cpa_p20", "wide_tilt_bgrel"]], DIV, False, None),
     "cur_bgrel_rel": ([A + ["stretch3", "cpa", "cpa_p20", "bgrel"], B + ["stretch3", "cpa", "cpa_p20", "wide_tilt_bgrel"]], DIV, False, None),
     "allbg_direct": ([[v + "@bg" for v in A + ["stretch3", "cpa", "cpa_p20"]], [v + "@bg" for v in B + ["stretch3", "cpa", "cpa_p20"]]], DIV, False, None),
+    "hz_direct": ([["base@p70", "base@p80", "ambient_pad@p70", "stretch3@p80", "cpa@p70", "cpa@p80", "bgrel_p75"],
+                   ["wide_tilt@p70", "wide_tilt@p80", "wide_tilt_amb@p70", "wide_tilt_full@p80", "stretch3@p70", "cpa@p70", "cpa@p80", "wide_tilt_bgrel_p75"]], DIV, False, None),
     "high_p0": ([A + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"], B + ["stretch3", "cpa", "cpa_p20", "prior_p70", "prior_p80", "cpa_p70"]], DIV, False, None),
 }
 import itertools, os
@@ -72,7 +74,7 @@ for st, bg in ext.items():
     for pv in PRIORS_EVAL:
         tag = "" if pv == "base" else f"@{pv}"
         pool = ref_val + (cref_val if EVAL_REFS == "both" else [])
-        X, Y = make_set_variant(ev_rng, bg, pool, 1000, VARIANTS[pv], amb[9:]); evals[f"mix__{st}{tag}"] = X; labels[f"mix__{st}{tag}"] = Y
+        X, Y = make_set_variant(ev_rng, bg, pool, 1000, get_variant(pv), amb[9:]); evals[f"mix__{st}{tag}"] = X; labels[f"mix__{st}{tag}"] = Y
         if SEG:
             X, Y = make_set_variant(ev_rng, bg, sref_val, 1000, get_variant(pv + "@seg"), amb[9:]); evals[f"mix__{st}{tag}@seg"] = X; labels[f"mix__{st}{tag}@seg"] = Y
     evals[f"pure__{st}"] = bg[ev_rng.choice(len(bg), min(300, len(bg)), replace=False)]

@@ -91,6 +91,11 @@ def get_variant(name):
         assert cfg["scaling"] == "share", f"@bg replaces share scaling, not {cfg['scaling']}"
         p0 = PRIORS[cfg.pop("prior")]["p0"]
         return {**cfg, "scaling": "bgrel", "p0": p0, "snr_db": (-20.0, BG_SNR_HI[p0])}
+    for sfx, prior in (("@p70", "p70_u05"), ("@p80", "p80_u30")):   # same placement and channel, high-zero prior
+        if name.endswith(sfx):
+            cfg = dict(VARIANTS[name[: -len(sfx)]])
+            assert cfg["scaling"] == "share", f"{sfx} replaces a share prior, not {cfg['scaling']} scaling"
+            return {**cfg, "prior": prior}
     if name.endswith("@seg"):
         cfg = dict(VARIANTS[name[:-4]])
         assert cfg["placement"] == "random", f"@seg only replaces random placement, not {cfg['placement']}"
@@ -206,6 +211,9 @@ VARIANTS = {
     # backgrounds so that E[(y - 0.1)^2] ~= 0.0606, the benchmark constraint (07-nov)
     "bgrel":       dict(scaling="bgrel", p0=0.47, snr_db=(-20.0, 11.5), placement="random", ambient_pad=False),
     "wide_tilt_bgrel": dict(scaling="bgrel", p0=0.47, snr_db=(-20.0, 11.5), placement="random", ambient_pad=False, tilt_range=(-15.0, 12.0)),
+    # 75 % zeros, level relative to the background; range set on training backgrounds for the benchmark constraint (13-nov)
+    "bgrel_p75":   dict(scaling="bgrel", p0=0.75, snr_db=(-10.0, 15.0), placement="random", ambient_pad=False),
+    "wide_tilt_bgrel_p75": dict(scaling="bgrel", p0=0.75, snr_db=(-10.0, 15.0), placement="random", ambient_pad=False, tilt_range=(-15.0, 12.0)),
     "snr_scaling": dict(scaling="snr", p0=0.4, snr_db=(-20.0, 5.0), placement="random", ambient_pad=False),
     "tilt_strong": dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-12.0, 12.0)),
     "hf_down":     dict(scaling="share", prior="p47_unif", placement="random", ambient_pad=False, tilt_range=(-15.0, -8.0)),
